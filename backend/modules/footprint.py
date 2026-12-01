@@ -14,7 +14,9 @@ import pandas as pd
 
 from modules import disk_cache, orderflow
 
-_CACHE_TTL_SEC = 180
+# 60s: the frontend live-sync polls every 30s without forcing a recompute,
+# so this TTL bounds data staleness (≈1–2 bars on 1m) while shielding Yahoo.
+_CACHE_TTL_SEC = 60
 
 
 def calculate_footprint_imbalances(

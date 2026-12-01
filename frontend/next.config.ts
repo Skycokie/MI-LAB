@@ -15,6 +15,9 @@ if (process.env.NODE_ENV === "development") {
 }
 
 const nextConfig: NextConfig = {
+  // Browser MCP / local tooling often opens http://127.0.0.1:3000 while `next dev`
+  // advertises localhost — without this, client HMR/dev assets are blocked.
+  allowedDevOrigins: ["127.0.0.1", "localhost"],
   cacheComponents: true,
   partialPrefetching: true,
   experimental: {

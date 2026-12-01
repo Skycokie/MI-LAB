@@ -19,6 +19,8 @@ import type { CanvasRenderingTarget2D } from "fancy-canvas";
 import {
   fetchJson,
   withRefresh,
+  type SentimentItem,
+  type SentimentResponse,
   type SmcFvg,
   type SmcLiquidityLevel,
   type SmcOrderBlock,
@@ -271,6 +273,27 @@ export default function SmcBoard({
   }, [showForecast, resolvedSymbol, resolvedRefresh, autoKey]);
   const htfForSymbol = htfTrends?.symbol === resolvedSymbol ? htfTrends : null;
 
+  const [sentiment, setSentiment] = useState<SentimentItem | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetchJson<SentimentResponse>(
+      withRefresh(
+        `/api/sentiment?symbols=${encodeURIComponent(resolvedSymbol)}&with_trend=true`,
+        resolvedRefresh + autoKey,
+      ),
+    )
+      .then((res) => {
+        if (cancelled) return;
+        setSentiment(res.items.find((i) => i.symbol === resolvedSymbol) ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setSentiment(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [resolvedSymbol, resolvedRefresh, autoKey]);
+
   const activeFvgs = useMemo(
     () =>
       (data?.fvgs ?? [])
@@ -439,6 +462,32 @@ export default function SmcBoard({
         />
       </div>
 
+      {sentiment?.available && (
+        <p className="text-[11px] text-zinc-400">
+          Sentiment Capital:{" "}
+          <span className="font-mono text-emerald-400">{sentiment.long_pct?.toFixed(0)}% long</span>
+          {" / "}
+          <span className="font-mono text-red-400">{sentiment.short_pct?.toFixed(0)}% short</span>
+          {sentiment.extreme ? (
+            <span className="ml-2 rounded border border-rose-700/50 px-1 text-rose-300">
+              EXTREM
+            </span>
+          ) : null}
+          {sentiment.vs_trend === "against_trend" ? (
+            <span className="ml-2 text-amber-400">contra trend 15m/1h</span>
+          ) : sentiment.vs_trend === "with_trend" ? (
+            <span className="ml-2 text-emerald-400">cu trendul 15m/1h</span>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => lab.setTab("sentiment")}
+            className="ml-2 underline decoration-zinc-600 hover:text-amber-400"
+          >
+            detalii
+          </button>
+        </p>
+      )}
+
       {/* Main SMC / FVG Candlestick Chart */}
       <SmcPriceChart
         data={data}
@@ -538,6 +587,7 @@ function SmcPriceChart({
   htfLoaded,
   trend15m,
   trend1h,
+  onCheckPlan,
 }: {
   data: SmcResponse;
   showOpenFvg: boolean;
@@ -550,6 +600,7 @@ function SmcPriceChart({
   htfLoaded: boolean;
   trend15m: string | null;
   trend1h: string | null;
+  onCheckPlan?: (plan: ForecastPlan) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const plan = showForecast ? computeForecastPlan(data) : null;
@@ -979,6 +1030,15 @@ function SmcPriceChart({
               {plan.rr2 != null ? ` (${plan.rr2.toFixed(1)}R)` : ""}
             </span>{" "}
             — traiectorie proiectată din SMC, nu semnal garantat.
+            {onCheckPlan && (
+              <button
+                type="button"
+                onClick={() => onCheckPlan(plan)}
+                className="ml-2 rounded border border-amber-600/50 px-1.5 py-0.5 text-[10px] text-amber-300 hover:bg-amber-500/10"
+              >
+                Verifică planul
+              </button>
+            )}
           </p>
         ) : (
           <p className="text-[11px] text-zinc-500">

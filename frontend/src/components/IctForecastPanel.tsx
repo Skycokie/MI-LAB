@@ -406,34 +406,36 @@ export default function IctForecastPanel({
         </button>
       </div>
 
-      <IctForecastChart
-        symbol={symbol}
-        exec={exec}
-        plan={{
-          bias: model.bias,
-          score: model.score,
-          bullFvgBelow: model.bullFvgBelow,
-          bearFvgAbove: model.bearFvgAbove,
-          longEntry: model.longEntry,
-          longStop: model.longStop,
-          longT1: model.longT1,
-          longT2: model.longT2,
-          shortEntry: model.shortEntry,
-          shortStop: model.shortStop,
-          shortT1: model.shortT1,
-          shortT2: model.shortT2,
-          nearestBsl: model.nearestBsl,
-          nearestSsl: model.nearestSsl,
-          trend15m: confirm.structure_trend,
-          trend1h: htf.structure_trend,
-          maxEntryAtr: MAX_ENTRY_ATR,
-          maxEntryDist: model.maxEntryDist,
-          farBull: model.farBull,
-          farBear: model.farBear,
-          farBullDist: model.farBullDist,
-          farBearDist: model.farBearDist,
-        }}
-      />
+      {(
+        <IctForecastChart
+          symbol={symbol}
+          exec={exec}
+          plan={{
+            bias: model.bias,
+            score: model.score,
+            bullFvgBelow: model.bullFvgBelow,
+            bearFvgAbove: model.bearFvgAbove,
+            longEntry: model.longEntry,
+            longStop: model.longStop,
+            longT1: model.longT1,
+            longT2: model.longT2,
+            shortEntry: model.shortEntry,
+            shortStop: model.shortStop,
+            shortT1: model.shortT1,
+            shortT2: model.shortT2,
+            nearestBsl: model.nearestBsl,
+            nearestSsl: model.nearestSsl,
+            trend15m: confirm.structure_trend,
+            trend1h: htf.structure_trend,
+            maxEntryAtr: MAX_ENTRY_ATR,
+            maxEntryDist: model.maxEntryDist,
+            farBull: model.farBull,
+            farBear: model.farBear,
+            farBullDist: model.farBullDist,
+            farBearDist: model.farBearDist,
+          }}
+        />
+      )}
 
       <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-5">
         <div className={`rounded border px-3 py-2 ${biasTone}`}>
@@ -549,81 +551,126 @@ export default function IctForecastPanel({
         </div>
       </div>
 
-      <div className="overflow-x-auto rounded border border-zinc-800">
-        <table className="min-w-full text-left text-xs">
-          <thead className="bg-zinc-950 text-[10px] uppercase tracking-wider text-zinc-500">
-            <tr className="border-b border-zinc-800">
-              <th className="px-3 py-2">Scenariu ICT</th>
-              <th className="px-3 py-2">Intrare / trigger</th>
-              <th className="px-3 py-2">Stop / invalidare</th>
-              <th className="px-3 py-2">Ținte (lichiditate)</th>
-              <th className="px-3 py-2">R:R</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-zinc-900 font-mono">
-            <tr className={model.bias === "BULLISH" || !model.aligned ? "hover:bg-zinc-900/60" : "opacity-70"}>
-              <td className="px-3 py-2 font-sans font-medium text-emerald-300">
-                Long — retest BISI după structură
-              </td>
-              <td className="px-3 py-2">
-                {model.bullFvgBelow ? (
-                  <>CE {fmt(model.longEntry, symbol)} · zonă {fmt(model.bullFvgBelow.bottom, symbol)}–{fmt(model.bullFvgBelow.top, symbol)}</>
-                ) : model.farBull ? (
-                  <span className="font-sans text-[11px] text-zinc-500">
-                    fără zonă în rază · cel mai apropiat BISI (CE {fmt(model.farBull.ce, symbol)}) e la{" "}
-                    {fmt(model.farBullDist, symbol)} pt, peste limita de {fmt(model.maxEntryDist, symbol)} pt
-                  </span>
-                ) : "—"}
-              </td>
-              <td className="px-3 py-2">{fmt(model.longStop, symbol)}</td>
-              <td className="px-3 py-2">
-                {fmt(model.longT1, symbol)} → {fmt(model.longT2, symbol)}
-              </td>
-              <td className="px-3 py-2">
-                {model.longRr1 ? `${model.longRr1.toFixed(1)}R` : "—"}
-                {model.longRr2 ? ` / ${model.longRr2.toFixed(1)}R` : ""}
-              </td>
-            </tr>
-            <tr className={model.bias === "BEARISH" ? "hover:bg-zinc-900/60" : "opacity-70"}>
-              <td className="px-3 py-2 font-sans font-medium text-red-300">
-                Short — retest SIBI / respingere în Premium
-              </td>
-              <td className="px-3 py-2">
-                {model.bearFvgAbove ? (
-                  <>CE {fmt(model.shortEntry, symbol)} · zonă {fmt(model.bearFvgAbove.bottom, symbol)}–{fmt(model.bearFvgAbove.top, symbol)}</>
-                ) : model.farBear ? (
-                  <span className="font-sans text-[11px] text-zinc-500">
-                    fără zonă în rază · cel mai apropiat SIBI (CE {fmt(model.farBear.ce, symbol)}) e la{" "}
-                    {fmt(model.farBearDist, symbol)} pt, peste limita de {fmt(model.maxEntryDist, symbol)} pt · altfel
-                    doar după BSL sweep + închidere 5m sub nivelul măturat
-                  </span>
-                ) : "doar după BSL sweep + închidere 5m sub nivelul măturat"}
-              </td>
-              <td className="px-3 py-2">{model.bearFvgAbove ? fmt(model.shortStop, symbol) : "peste wick-ul sweep-ului (se fixează la confirmare)"}</td>
-              <td className="px-3 py-2">
-                {fmt(model.shortT1, symbol)} → {fmt(model.shortT2, symbol)}
-              </td>
-              <td className="px-3 py-2">
-                {model.shortRr1 ? `${model.shortRr1.toFixed(1)}R` : "—"}
-                {model.shortRr2 ? ` / ${model.shortRr2.toFixed(1)}R` : ""}
-              </td>
-            </tr>
-            <tr>
-              <td className="px-3 py-2 font-sans font-medium text-zinc-300">
-                Sweep EQH/EQL (Judas) — confirmare
-              </td>
-              <td className="px-3 py-2 font-sans text-[11px] leading-relaxed">
-                Wick peste EQH {fmt(model.eqh?.price, symbol)} / sub EQL {fmt(model.eql?.price, symbol)}, apoi închidere 5m înapoi în range
-              </td>
-              <td className="px-3 py-2 font-sans text-[11px]">Peste/sub extremul sweep-ului</td>
-              <td className="px-3 py-2">
-                {fmt(model.bullFvgBelow?.ce ?? model.nearestSsl?.price, symbol)} / {fmt(model.bearFvgAbove?.ce ?? model.nearestBsl?.price, symbol)}
-              </td>
-              <td className="px-3 py-2 font-sans text-[11px]">după confirmare</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      {(
+        <div className="overflow-x-auto rounded border border-zinc-800">
+          <table className="min-w-full text-left text-xs">
+            <thead className="bg-zinc-950 text-[10px] uppercase tracking-wider text-zinc-500">
+              <tr className="border-b border-zinc-800">
+                <th className="px-3 py-2">Scenariu ICT</th>
+                <th className="px-3 py-2">Intrare / trigger</th>
+                <th className="px-3 py-2">Stop / invalidare</th>
+                <th className="px-3 py-2">Ținte (lichiditate)</th>
+                <th className="px-3 py-2">R:R</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-900 font-mono">
+              <tr
+                className={
+                  model.bias === "BULLISH" || !model.aligned
+                    ? "hover:bg-zinc-900/60"
+                    : "opacity-70"
+                }
+              >
+                <td className="px-3 py-2 font-sans font-medium text-emerald-300">
+                  Long — retest BISI după structură
+                </td>
+                <td className="px-3 py-2">
+                  {model.bullFvgBelow ? (
+                    <>
+                      CE {fmt(model.longEntry, symbol)} · zonă{" "}
+                      {fmt(model.bullFvgBelow.bottom, symbol)}–
+                      {fmt(model.bullFvgBelow.top, symbol)}
+                    </>
+                  ) : model.farBull ? (
+                    <span className="font-sans text-[11px] text-zinc-500">
+                      fără zonă în rază · cel mai apropiat BISI (CE{" "}
+                      {fmt(model.farBull.ce, symbol)}) e la{" "}
+                      {fmt(model.farBullDist, symbol)} pt, peste limita de{" "}
+                      {fmt(model.maxEntryDist, symbol)} pt
+                    </span>
+                  ) : (
+                    "—"
+                  )}
+                </td>
+                <td className="px-3 py-2">{fmt(model.longStop, symbol)}</td>
+                <td className="px-3 py-2">
+                  {fmt(model.longT1, symbol)} → {fmt(model.longT2, symbol)}
+                </td>
+                <td className="px-3 py-2">
+                  {model.longRr1 ? `${model.longRr1.toFixed(1)}R` : "—"}
+                  {model.longRr2 ? ` / ${model.longRr2.toFixed(1)}R` : ""}
+                </td>
+              </tr>
+              <tr
+                className={
+                  model.bias === "BEARISH" ? "hover:bg-zinc-900/60" : "opacity-70"
+                }
+              >
+                <td className="px-3 py-2 font-sans font-medium text-red-300">
+                  Short — retest SIBI / respingere în Premium
+                </td>
+                <td className="px-3 py-2">
+                  {model.bearFvgAbove ? (
+                    <>
+                      CE {fmt(model.shortEntry, symbol)} · zonă{" "}
+                      {fmt(model.bearFvgAbove.bottom, symbol)}–
+                      {fmt(model.bearFvgAbove.top, symbol)}
+                    </>
+                  ) : model.farBear ? (
+                    <span className="font-sans text-[11px] text-zinc-500">
+                      fără zonă în rază · cel mai apropiat SIBI (CE{" "}
+                      {fmt(model.farBear.ce, symbol)}) e la{" "}
+                      {fmt(model.farBearDist, symbol)} pt, peste limita de{" "}
+                      {fmt(model.maxEntryDist, symbol)} pt · altfel doar după BSL
+                      sweep + închidere 5m sub nivelul măturat
+                    </span>
+                  ) : (
+                    "doar după BSL sweep + închidere 5m sub nivelul măturat"
+                  )}
+                </td>
+                <td className="px-3 py-2">
+                  {model.bearFvgAbove
+                    ? fmt(model.shortStop, symbol)
+                    : "peste wick-ul sweep-ului (se fixează la confirmare)"}
+                </td>
+                <td className="px-3 py-2">
+                  {fmt(model.shortT1, symbol)} → {fmt(model.shortT2, symbol)}
+                </td>
+                <td className="px-3 py-2">
+                  {model.shortRr1 ? `${model.shortRr1.toFixed(1)}R` : "—"}
+                  {model.shortRr2 ? ` / ${model.shortRr2.toFixed(1)}R` : ""}
+                </td>
+              </tr>
+              <tr>
+                <td className="px-3 py-2 font-sans font-medium text-zinc-300">
+                  Sweep EQH/EQL (Judas) — confirmare
+                </td>
+                <td className="px-3 py-2 font-sans text-[11px] leading-relaxed">
+                  Wick peste EQH {fmt(model.eqh?.price, symbol)} / sub EQL{" "}
+                  {fmt(model.eql?.price, symbol)}, apoi închidere 5m înapoi în range
+                </td>
+                <td className="px-3 py-2 font-sans text-[11px]">
+                  Peste/sub extremul sweep-ului
+                </td>
+                <td className="px-3 py-2">
+                  {fmt(
+                    model.bullFvgBelow?.ce ?? model.nearestSsl?.price,
+                    symbol,
+                  )}{" "}
+                  /{" "}
+                  {fmt(
+                    model.bearFvgAbove?.ce ?? model.nearestBsl?.price,
+                    symbol,
+                  )}
+                </td>
+                <td className="px-3 py-2 font-sans text-[11px]">
+                  după confirmare
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <p className="flex gap-2 text-[11px] leading-relaxed text-amber-200/80">
         <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />

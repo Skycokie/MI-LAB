@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,10 @@ import pandas as pd
 from modules import disk_cache, market_data
 from modules.volume_profile import resolve_symbol
 
-_CACHE_TTL_SEC = 300
+# 90s: the Forecast tab polls every 30s (like the ICT panel), so a fresh
+# inference lands at most ~2 poll ticks after expiry. Inference is a few
+# seconds locally; on slow hosts the lock + MODEL_BUSY path protects it.
+_CACHE_TTL_SEC = 90
 _MODEL_NAME = "NeoQuasar/Kronos-mini"
 _TOKENIZER_NAME = "NeoQuasar/Kronos-Tokenizer-2k"
 _MAX_CONTEXT = 2048  # Kronos-mini tokenizer context
@@ -384,6 +388,9 @@ def forecast(
         "ticker": display,
         "yahoo_symbol": yahoo_symbol,
         "proxy_note": note,
+        # Epoch seconds when this inference ran (cached copies keep the
+        # original stamp, so the UI can show the prediction's real age).
+        "generated_at": time.time(),
         "interval": interval,
         "lookback": lookback,
         "pred_len": pred_len,

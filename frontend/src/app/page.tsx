@@ -19,6 +19,7 @@ import {
   Radar,
   Radio,
   Sparkles,
+  Users,
 } from "lucide-react";
 import GexChart from "@/components/GexChart";
 import CotTracker, { COT_CURRENCIES } from "@/components/CotTracker";
@@ -32,6 +33,7 @@ import NewsBoard from "@/components/NewsBoard";
 import BasisBoard from "@/components/BasisBoard";
 import SmcBoard from "@/components/SmcBoard";
 import ForecastBoard from "@/components/ForecastBoard";
+import SentimentBoard from "@/components/SentimentBoard";
 import { DEFAULT_CFD_WATCHLIST } from "@/lib/watchlist";
 import { LabProvider, useLab, type LabTab } from "@/context/LabContext";
 
@@ -52,7 +54,7 @@ const TABS: { id: LabTab; label: string; hint: string; icon: typeof Activity }[]
     {
       id: "indices",
       label: "Indici",
-      hint: "Index CFDs · USA500 US100 GER40 · Yahoo futures",
+      hint: "Index CFDs · USA500 US100 GER40 · Capital live",
       icon: CandlestickChart,
     },
     {
@@ -126,6 +128,12 @@ const TABS: { id: LabTab; label: string; hint: string; icon: typeof Activity }[]
       label: "Forecast",
       hint: "Kronos-mini + ICT Forecast: FVG după BOS/CHoCH · sweep EQH/EQL · BSL/SSL · macro",
       icon: Sparkles,
+    },
+    {
+      id: "sentiment",
+      label: "Sentiment",
+      hint: "Capital.com client long/short % · extreme ≥70% · vs trend 15m/1h",
+      icon: Users,
     },
   ];
 
@@ -525,11 +533,19 @@ function LabShell() {
             <ForecastBoard />
           </section>
         )}
+
+        {tab === "sentiment" && (
+          <section className="rounded-lg border border-zinc-800 bg-zinc-950 p-4 sm:p-5">
+            <SentimentBoard />
+          </section>
+        )}
+
       </main>
 
       <footer className="border-t border-zinc-900 px-4 py-3 text-center text-[11px] text-zinc-600">
-        Watchlist saved in browser localStorage · Yahoo quotes & estimated
-        absorption · Educational use only.
+        Watchlist saved in browser localStorage · Live quotes (Capital /
+        Alpaca / HTX, Yahoo fallback) & estimated absorption · Educational
+        use only.
       </footer>
     </div>
   );

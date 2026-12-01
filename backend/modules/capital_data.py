@@ -208,6 +208,128 @@ def fetch_capital_bars(
     return df, meta
 
 
+def fetch_capital_quote(display: str) -> dict[str, Any] | None:
+    """
+    Live CFD quote (mid) for watchlist rows: latest 1m bar close plus
+    the previous completed daily close for the day-change. Returns
+    {price, prev_close, as_of, epic} or None on any failure.
+    """
+    epic = capital_epic(display)
+    if not epic or not capital_configured():
+        return None
+    try:
+        resp = _SESSION.get(
+            f"/api/v1/prices/{epic}",
+            params={"resolution": "MINUTE", "max": 3},
+        )
+        if resp.status_code != 200:
+            return None
+        rows = resp.json().get("prices") or []
+        if not rows:
+            return None
+        last = rows[-1]
+        price = _mid(last.get("closePrice"))
+        if not price or price != price:  # NaN guard
+            return None
+        as_of = str(last.get("snapshotTimeUTC") or "")
+
+        prev_close: float | None = None
+        day = _SESSION.get(
+            f"/api/v1/prices/{epic}",
+            params={"resolution": "DAY", "max": 3},
+        )
+        if day.status_code == 200:
+            drows = day.json().get("prices") or []
+            closes = [
+                _mid(r.get("closePrice")) for r in drows
+            ]
+            closes = [c for c in closes if c and c == c]
+            if len(closes) >= 2:
+                # Last DAY row is the session the price belongs to
+                # (partial while open), so the prior row is prev close.
+                prev_close = float(closes[-2])
+            elif closes:
+                prev_close = float(closes[-1])
+        return {
+            "price": float(price),
+            "prev_close": prev_close,
+            "as_of": as_of,
+            "epic": epic,
+        }
+    except Exception as exc:  # noqa: BLE001 - feed must never break quotes
+        logger.warning("Capital quote failed for %s: %s", epic, exc)
+        return None
+
+
+def fetch_client_sentiment(
+    displays: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Read-only Capital.com client positioning (long/short %).
+
+    GET /api/v1/clientsentiment?marketIds=EPIC1,EPIC2
+    Returns one row per known display symbol. Empty list on any failure.
+    """
+    if not capital_configured():
+        return []
+
+    wanted = displays or list(
+        {
+            "US100",
+            "USA500",
+            "US30",
+            "GER40",
+            "UK100",
+            "GOLD",
+            "OIL",
+            "EURUSD",
+            "GBPUSD",
+            "USDJPY",
+        }
+    )
+    epic_to_display: dict[str, str] = {}
+    for display in wanted:
+        epic = capital_epic(display)
+        if epic:
+            epic_to_display[epic] = display.upper().strip()
+    if not epic_to_display:
+        return []
+
+    try:
+        resp = _SESSION.get(
+            "/api/v1/clientsentiment",
+            params={"marketIds": ",".join(epic_to_display.keys())},
+        )
+        if resp.status_code != 200:
+            logger.warning("Capital clientsentiment -> HTTP %s", resp.status_code)
+            return []
+        rows = resp.json().get("clientSentiments") or []
+    except Exception as exc:  # noqa: BLE001 - poller must never break the app
+        logger.warning("Capital clientsentiment failed: %s", exc)
+        return []
+
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        market_id = str(row.get("marketId") or "").strip()
+        display = epic_to_display.get(market_id)
+        if not display:
+            continue
+        try:
+            long_pct = float(row["longPositionPercentage"])
+            short_pct = float(row["shortPositionPercentage"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        out.append(
+            {
+                "symbol": display,
+                "epic": market_id,
+                "long_pct": round(long_pct, 2),
+                "short_pct": round(short_pct, 2),
+            }
+        )
+    return out
+
+
 def status() -> dict[str, Any]:
     out: dict[str, Any] = {
         "configured": capital_configured(),

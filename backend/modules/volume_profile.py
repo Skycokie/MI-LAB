@@ -21,7 +21,10 @@ import yfinance as yf
 from modules import disk_cache
 from modules.vwap_signals import compute_vwap_and_signals
 
-_CACHE_TTL_SEC = 300
+# 120s: the frontend live-sync polls every 30s without forcing a recompute,
+# so this TTL bounds how stale the candles / current price can get while
+# still shielding Yahoo from per-poll downloads.
+_CACHE_TTL_SEC = 120
 
 # Map common forex / index aliases → Yahoo symbols with real volume.
 SYMBOL_PROXY: dict[str, str] = {
@@ -404,6 +407,121 @@ def _value_area(
     return poc, vah, val
 
 
+# Bars requested from the Forecast provider chain — enough to isolate a
+# prior session at each supported interval.
+_FORECAST_CHAIN_LOOKBACK: dict[str, int] = {
+    "1m": 2500,
+    "2m": 1500,
+    "5m": 900,
+    "15m": 500,
+}
+
+
+_CAPITAL_SESSION_TZ = {
+    "UK100": "Europe/London",
+    "GER40": "Europe/Berlin",
+    "FRA40": "Europe/Paris",
+    "EU50": "Europe/Berlin",
+}
+
+
+def _fetch_capital_chain(
+    symbol: str, interval: str
+) -> tuple[pd.DataFrame, str, str] | None:
+    """
+    Live Capital.com CFD bars (tick volume) — the same feed as Sweep and
+    quotes. Sessions are cut on the instrument's home-exchange calendar day
+    (FX on the Romanian roll-over day). None when Capital has no epic or
+    the window holds fewer than two sessions, so the caller falls back.
+    """
+    try:
+        from modules import capital_data
+        pack = capital_data.fetch_capital_bars(symbol, interval)
+    except Exception:  # noqa: BLE001
+        return None
+    if pack is None:
+        return None
+    df, meta = pack
+    if df is None or df.empty or float(df["Volume"].sum()) <= 0:
+        return None
+    if df.index.tz is None:
+        df.index = df.index.tz_localize("UTC")
+    key = symbol.upper().strip()
+    tz = FX_TZ if is_fx_pair(symbol) else _CAPITAL_SESSION_TZ.get(key, "America/New_York")
+    df = df.copy()
+    df.index = df.index.tz_convert(tz)
+    if df.index.tz_localize(None).normalize().nunique() < 2:
+        return None
+    note = f"Capital.com CFD live → {meta.get('epic', key)} (tick volume, mid price)"
+    return df, "capital_cfd", note
+
+
+def _fetch_forecast_chain(
+    symbol: str, yahoo_symbol: str, interval: str
+) -> tuple[pd.DataFrame, str, str] | None:
+    """
+    OHLCV from the same provider chain as Kronos Forecast
+    (modules.market_data.fetch_history): HTX → Alpaca → Yahoo, plus the
+    Alpaca IEX index proxy (ETF bars rescaled onto the futures scale with
+    a WebSocket live edge) for US indices.
+
+    Returns (df, source, note) with Yahoo-style capitalized columns, or
+    None to keep this module's own yfinance path (FX CME-future volume,
+    non-US indices). Lazy import: market_data imports is_fx_pair from
+    this module, so a top-level import would be circular.
+    """
+    capital = _fetch_capital_chain(symbol, interval)
+    if capital is not None:
+        return capital
+    if is_fx_pair(symbol):
+        return None  # FX keeps the CME-future volume path below.
+    try:
+        from modules import market_data
+    except Exception:  # noqa: BLE001
+        return None
+
+    # US indices: Yahoo-seeded history + live Alpaca edge, already scaled.
+    try:
+        pack = market_data.fetch_alpaca_index_bars(symbol, yahoo_symbol, interval)
+    except Exception:  # noqa: BLE001
+        pack = None
+    if pack is not None:
+        df, meta = pack
+        if df is not None and not df.empty:
+            return df, "alpaca_iex", str(meta.get("note") or "")
+
+    try:
+        hist, source = market_data.fetch_history(
+            symbol, yahoo_symbol, interval,
+            _FORECAST_CHAIN_LOOKBACK.get(interval, 900),
+        )
+    except Exception:  # noqa: BLE001
+        return None
+    # Plain Yahoo keeps this module's own fetch (proxies / FX handling).
+    if source == "yahoo" or hist is None or hist.empty:
+        return None
+
+    df = hist.rename(
+        columns={
+            "open": "Open", "high": "High", "low": "Low",
+            "close": "Close", "volume": "Volume",
+        }
+    )
+    if "Volume" not in df.columns:
+        df["Volume"] = 0.0
+    df = df[["Open", "High", "Low", "Close", "Volume"]].copy()
+    if df.index.tz is None:
+        df.index = df.index.tz_localize("UTC")
+    if source == "alpaca":
+        # Match the exchange-local sessions yfinance would produce.
+        try:
+            df.index = df.index.tz_convert("America/New_York")
+        except Exception:  # noqa: BLE001
+            pass
+    label = "HTX live (crypto spot)" if source == "htx" else "Alpaca IEX live"
+    return df, source, f"Aceeași sursă ca Forecast: {label}"
+
+
 def compute_volume_profile(
     symbol: str,
     bins: int = 40,
@@ -419,16 +537,47 @@ def compute_volume_profile(
     yahoo_symbol, proxy_note = resolve_symbol(symbol)
     # v3: synthetic range-volume for cash indices with Yahoo Volume=0.
     # v4: FX pairs use CME-future volume rescaled to spot, FX session = RO day.
+    # v5: bars come from the Forecast provider chain (HTX/Alpaca/Yahoo)
+    #     when it yields at least two sessions; provider tag in the key.
+    # v6: Capital.com CFD bars (tick volume) ahead of the Forecast chain.
     fx = is_fx_pair(symbol)
     dp = 6 if fx else 4  # decimals kept in the payload (FX needs sub-pip)
-    cache_key = f"volume_profile:v4:{yahoo_symbol}:{bins}:{interval}"
+    provider_tag = ""
+    try:
+        from modules import market_data as _md
+
+        provider_tag = (
+            f":a{int(_md.alpaca_configured())}h{int(_md.htx_configured())}"
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    cache_key = f"volume_profile:v6:{yahoo_symbol}:{bins}:{interval}{provider_tag}"
     if not force:
         cached = disk_cache.get(cache_key)
         if isinstance(cached, dict):
             return cached
 
-    # 5d of 5m bars is enough to isolate the prior session.
-    df, yahoo_symbol, proxy_note = fetch_intraday(symbol, interval, "5d")
+    # Same data source as Forecast first; local yfinance path as fallback.
+    df: pd.DataFrame | None = None
+    data_source = "yahoo"
+    chain = _fetch_forecast_chain(symbol, yahoo_symbol, interval)
+    if chain is not None:
+        chain_df, chain_source, chain_note = chain
+        try:
+            probe = chain_df.copy()
+            probe_sessions = (
+                probe.index.tz_localize(None).normalize().unique()
+            )
+            usable = len(probe) >= 100 and len(probe_sessions) >= 2
+        except Exception:  # noqa: BLE001
+            usable = False
+        if usable:
+            df = chain_df
+            data_source = chain_source
+            proxy_note = chain_note
+    if df is None:
+        # 5d of 5m bars is enough to isolate the prior session.
+        df, yahoo_symbol, proxy_note = fetch_intraday(symbol, interval, "5d")
 
     if "Volume" not in df.columns:
         raise ValueError(f"No Volume column for '{yahoo_symbol}'.")
@@ -513,6 +662,9 @@ def compute_volume_profile(
         "symbol": symbol.upper().strip(),
         "yahoo_symbol": yahoo_symbol,
         "proxy_note": proxy_note,
+        # Same provider chain as Kronos Forecast (market_data.fetch_history).
+        "data_source": data_source,
+        "live": data_source != "yahoo",
         "volume_synthetic": synthetic_vol,
         "session_date": str(pd.Timestamp(session_day).date()),
         "interval": interval,

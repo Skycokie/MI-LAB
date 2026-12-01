@@ -57,6 +57,8 @@ import {
 } from "@/lib/watchlist";
 import { getTradingProgram } from "@/lib/tradingPrograms";
 import { fmtPriceFor } from "@/lib/format";
+import { useLiveSync } from "@/lib/useLiveSync";
+import LiveSyncBadge from "@/components/LiveSyncBadge";
 import { useLab, type OpenTarget } from "@/context/LabContext";
 
 export type { OpenTarget };
@@ -97,7 +99,7 @@ const VARIANT = {
   indices: {
     title: "Indices CFD",
     subtitle: (n: number) =>
-      `Index CFDs · USA500 US100 GER40 · Yahoo futures · ${n} symbols`,
+      `Index CFDs · USA500 US100 GER40 · Capital live · ${n} symbols`,
     placeholder: "Search e.g. USA500, GER40, GOLD…",
     resetTitle: "Restore default indices list",
     defaults: DEFAULT_INDICES_WATCHLIST,
@@ -139,6 +141,18 @@ function fmtPct(n: number): string {
   return `${sign}${n.toFixed(2)}%`;
 }
 
+/** Live feeds send an ISO timestamp (show HH:MM); Yahoo sends a date. */
+function quoteAsOfLabel(asOf: string): string {
+  if (!asOf.includes("T")) return asOf;
+  const d = new Date(asOf);
+  if (Number.isNaN(d.getTime())) return asOf;
+  return d.toLocaleTimeString("ro-RO", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
 export default function WatchlistBoard({
   variant = "cfd",
 }: {
@@ -167,9 +181,14 @@ export default function WatchlistBoard({
   const [signalsFor, setSignalsFor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const { autoKey, live, toggleLive, lastSyncAt, markSynced } =
+    useLiveSync(30_000);
+
   const symbols = useMemo(() => watchlistSymbols(items), [items]);
   const symbolsKey = symbols.join(",");
-  const quotesRequestKey = `${symbolsKey}|${refreshKey}`;
+  // Cotațiile se resincronizează live la 30s; semnalele (absorbție,
+  // scumpe) rămân doar pe Refresh global / schimbare de listă.
+  const quotesRequestKey = `${symbolsKey}|${refreshKey}|${autoKey}`;
   const signalsRequestKey = `${symbolsKey}|${refreshKey}`;
 
   useEffect(() => {
@@ -206,6 +225,7 @@ export default function WatchlistBoard({
         setQuotes(res.quotes);
         setQuoteErrors(res.errors);
         setError(null);
+        markSynced();
         setQuotesFor(quotesRequestKey);
       })
       .catch((err: Error) => {
@@ -216,7 +236,7 @@ export default function WatchlistBoard({
     return () => {
       cancelled = true;
     };
-  }, [symbols, symbolsKey, quotesRequestKey]);
+  }, [symbols, symbolsKey, quotesRequestKey, markSynced]);
 
   useEffect(() => {
     let cancelled = false;
@@ -375,6 +395,15 @@ export default function WatchlistBoard({
         <div>
           <h2 className="text-lg font-semibold text-zinc-100">{cfg.title}</h2>
           <p className="text-xs text-zinc-500">{cfg.subtitle(items.length)}</p>
+          <div className="mt-1.5">
+            <LiveSyncBadge
+              live={live}
+              onToggle={toggleLive}
+              lastSyncAt={lastSyncAt}
+              syncing={loadingQuotes && quotes.length > 0}
+              intervalSec={30}
+            />
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <form onSubmit={onAdd} className="flex gap-2">
@@ -553,7 +582,26 @@ export default function WatchlistBoard({
                     {loadingQuotes && !q ? (
                       <span className="text-zinc-600">…</span>
                     ) : q ? (
-                      fmtPriceFor(q.price, item.symbol)
+                      <>
+                        {fmtPriceFor(q.price, item.symbol)}
+                        <div className="mt-0.5 font-sans text-[10px]">
+                          {q.live ? (
+                            <span className="font-medium text-emerald-400">
+                              ● {q.source_label ?? "LIVE"}
+                            </span>
+                          ) : (
+                            <span className="font-medium text-amber-400/90">
+                              ● Yahoo delayed
+                            </span>
+                          )}
+                          {q.as_of ? (
+                            <span className="text-zinc-600">
+                              {" "}
+                              · {quoteAsOfLabel(q.as_of)}
+                            </span>
+                          ) : null}
+                        </div>
+                      </>
                     ) : (
                       <span className="text-zinc-600">n/a</span>
                     )}

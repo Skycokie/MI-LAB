@@ -28,6 +28,8 @@ import {
   type VolumeProfileResponse,
 } from "@/lib/api";
 import { useLab } from "@/context/LabContext";
+import { useLiveSync } from "@/lib/useLiveSync";
+import LiveSyncBadge from "@/components/LiveSyncBadge";
 import TimeframeToggle from "@/components/TimeframeToggle";
 import { fmtPriceFor, priceDecimals, priceMinMove, isFxSymbol } from "@/lib/format";
 
@@ -55,8 +57,15 @@ export default function VolumeProfileChart({
   const [absorptions, setAbsorptions] = useState<AbsorptionSignal[]>([]);
   const [absWarning, setAbsWarning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [fetchedFor, setFetchedFor] = useState<string | null>(null);
-  const requestKey = `${resolvedSymbol}|${resolvedRefresh}|${chartInterval}`;
+  // Live sync la 30s, ca SMC/Sweep. Auto-tick-urile NU forțează recalculul
+  // în backend (fără refresh=true): cache-ul (VP 120s / absorption 60s)
+  // decide cât de des se reîmprospătează efectiv datele, fără hammer pe Yahoo.
+  const sync = useLiveSync(30_000);
+  const { autoKey, markSynced } = sync;
+  const hasDataRef = useRef(false);
+  const requestKey = `${resolvedSymbol}|${resolvedRefresh}|${chartInterval}|${autoKey}`;
 
   useEffect(() => {
     let cancelled = false;
@@ -80,25 +89,36 @@ export default function VolumeProfileChart({
     ])
       .then(([vp, abs]) => {
         if (cancelled) return;
+        hasDataRef.current = true;
         setData(vp);
         setAbsorptions(abs?.signals ?? []);
         if (abs) setAbsWarning(null);
         setError(null);
+        setSyncError(null);
+        markSynced();
         setFetchedFor(requestKey);
       })
       .catch((err: Error) => {
         if (cancelled) return;
-        setError(err.message);
-        setData(null);
+        // La re-sincronizare păstrăm datele vechi pe ecran; eroarea
+        // completă se arată doar dacă nu avem nimic încă.
+        if (hasDataRef.current) {
+          setSyncError(err.message);
+        } else {
+          setError(err.message);
+          setData(null);
+        }
         setFetchedFor(requestKey);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [resolvedSymbol, resolvedRefresh, requestKey, chartInterval]);
+  }, [resolvedSymbol, resolvedRefresh, requestKey, chartInterval, markSynced]);
 
-  const loading = fetchedFor !== requestKey;
+  // Prima încărcare blochează ecranul; re-sincronizările rulează în fundal.
+  const loading = fetchedFor !== requestKey && !data;
+  const syncing = fetchedFor !== requestKey && !!data;
 
   const titleBlock = (
     <div>
@@ -111,6 +131,25 @@ export default function VolumeProfileChart({
           ? `Profile of session ${data.session_date} - ${data.yahoo_symbol} - ${data.interval} bars${data.proxy_note ? ` - ${data.proxy_note}` : ""}`
           : `${chartInterval} bars`}
       </p>
+      {data ? (
+        <p
+          className={`mt-0.5 text-[11px] font-medium ${
+            data.live ? "text-emerald-400" : "text-amber-400/90"
+          }`}
+        >
+          {data.live
+            ? `● LIVE — aceeași sursă ca Forecast (${
+                data.data_source === "capital_cfd"
+                  ? "Capital CFD"
+                  : data.data_source === "htx"
+                  ? "HTX"
+                  : data.data_source === "alpaca_iex"
+                    ? "Alpaca IEX + WebSocket"
+                    : "Alpaca IEX"
+              })`
+            : "● Yahoo delayed ~15m (fallback, ca la Forecast fără provider live)"}
+        </p>
+      ) : null}
     </div>
   );
 
@@ -164,6 +203,13 @@ export default function VolumeProfileChart({
       <div className="flex flex-wrap items-end justify-between gap-3">
         {titleBlock}
         <div className="flex flex-wrap items-center gap-3">
+          <LiveSyncBadge
+            live={sync.live}
+            onToggle={sync.toggleLive}
+            lastSyncAt={sync.lastSyncAt}
+            syncing={syncing}
+            intervalSec={30}
+          />
           <TimeframeToggle
             value={chartInterval}
             options={VP_INTERVALS}
@@ -217,9 +263,18 @@ export default function VolumeProfileChart({
           Absorption markers unavailable: {absWarning}
         </p>
       )}
+      {syncError && (
+        <p className="text-[11px] text-amber-500/80">
+          Re-sincronizare eșuată ({syncError}) — se afișează ultimele date.
+        </p>
+      )}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_260px]">
-        <PriceLevelsChart data={data} absorptions={absorptions} />
+        <PriceLevelsChart
+          key={`${data.symbol}|${data.interval}`}
+          data={data}
+          absorptions={absorptions}
+        />
         <Histogram data={data} />
       </div>
 
@@ -241,6 +296,11 @@ function PriceLevelsChart({
   absorptions: AbsorptionSignal[];
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  // Range-ul vizibil se păstrează între re-sincronizări: fără el, fiecare
+  // update live ar recrea graficul cu fitContent și ar pierde zoom-ul.
+  // Componenta e remontată la schimbarea simbolului/intervalului (key din
+  // părinte), deci range-ul vechi se aplică doar pe același grafic.
+  const rangeRef = useRef<{ from: number; to: number } | null>(null);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -377,9 +437,25 @@ function PriceLevelsChart({
       createSeriesMarkers(series, markers);
     }
 
-    chart.timeScale().fitContent();
+    if (rangeRef.current) {
+      try {
+        chart.timeScale().setVisibleLogicalRange(rangeRef.current);
+      } catch {
+        chart.timeScale().fitContent();
+      }
+    } else {
+      chart.timeScale().fitContent();
+    }
 
-    return () => chart.remove();
+    return () => {
+      try {
+        const r = chart.timeScale().getVisibleLogicalRange();
+        if (r) rangeRef.current = { from: r.from, to: r.to };
+      } catch {
+        /* chart already disposed */
+      }
+      chart.remove();
+    };
   }, [data, absorptions]);
 
   return (

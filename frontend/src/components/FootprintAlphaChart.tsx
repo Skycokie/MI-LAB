@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   fetchJson,
   withRefresh,
@@ -10,6 +10,8 @@ import {
   type FootprintResponse,
 } from "@/lib/api";
 import { useLab } from "@/context/LabContext";
+import { useLiveSync } from "@/lib/useLiveSync";
+import LiveSyncBadge from "@/components/LiveSyncBadge";
 import TimeframeToggle from "@/components/TimeframeToggle";
 
 type Props = {
@@ -48,8 +50,14 @@ export default function FootprintAlphaChart({
   const [absorptions, setAbsorptions] = useState<AbsorptionSignal[]>([]);
   const [absWarning, setAbsWarning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [fetchedFor, setFetchedFor] = useState<string | null>(null);
-  const requestKey = `${resolvedSymbol}|${resolvedRefresh}|${chartInterval}`;
+  // Live sync la 30s, ca SMC/Sweep. Fără refresh=true pe auto-tick:
+  // cache-ul backend (footprint/absorption 60s) limitează recalculul.
+  const sync = useLiveSync(30_000);
+  const { autoKey, markSynced } = sync;
+  const hasDataRef = useRef(false);
+  const requestKey = `${resolvedSymbol}|${resolvedRefresh}|${chartInterval}|${autoKey}`;
 
   useEffect(() => {
     let cancelled = false;
@@ -71,25 +79,35 @@ export default function FootprintAlphaChart({
     ])
       .then(([fp, abs]) => {
         if (cancelled) return;
+        hasDataRef.current = true;
         setData(fp);
         setAbsorptions(abs?.signals ?? []);
         if (abs) setAbsWarning(null);
         setError(null);
+        setSyncError(null);
+        markSynced();
         setFetchedFor(requestKey);
       })
       .catch((err: Error) => {
         if (cancelled) return;
-        setError(err.message);
-        setData(null);
+        // La re-sincronizare păstrăm datele vechi pe ecran.
+        if (hasDataRef.current) {
+          setSyncError(err.message);
+        } else {
+          setError(err.message);
+          setData(null);
+        }
         setFetchedFor(requestKey);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [resolvedSymbol, resolvedRefresh, requestKey, chartInterval]);
+  }, [resolvedSymbol, resolvedRefresh, requestKey, chartInterval, markSynced]);
 
-  const loading = fetchedFor !== requestKey;
+  // Prima încărcare blochează ecranul; re-sincronizările rulează în fundal.
+  const loading = fetchedFor !== requestKey && !data;
+  const syncing = fetchedFor !== requestKey && !!data;
 
   const absByTime = useMemo(() => {
     const map = new Map<number, AbsorptionSignal>();
@@ -175,6 +193,13 @@ export default function FootprintAlphaChart({
       <div className="flex flex-wrap items-end justify-between gap-3">
         {titleBlock}
         <div className="flex flex-wrap items-center gap-3">
+          <LiveSyncBadge
+            live={sync.live}
+            onToggle={sync.toggleLive}
+            lastSyncAt={sync.lastSyncAt}
+            syncing={syncing}
+            intervalSec={30}
+          />
           <TimeframeToggle
             value={chartInterval}
             options={FP_INTERVALS}
@@ -192,6 +217,11 @@ export default function FootprintAlphaChart({
       {absWarning && (
         <p className="text-[11px] text-amber-500/80">
           Absorption overlay unavailable: {absWarning}
+        </p>
+      )}
+      {syncError && (
+        <p className="text-[11px] text-amber-500/80">
+          Re-sincronizare eșuată ({syncError}) — se afișează ultimele date.
         </p>
       )}
 

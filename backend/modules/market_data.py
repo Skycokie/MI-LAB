@@ -1,12 +1,14 @@
 """
-OHLCV history for Kronos Forecast only.
+OHLCV history shared by Kronos Forecast and Volume Profile.
 
 Routing (first success wins):
   1. HTX   — crypto pairs (public klines, no key required)
   2. Alpaca — plain US equity / ETF symbols when Alpaca keys are set
   3. Yahoo  — always available fallback (delayed ~15m)
 
-Other Lab tabs keep calling yfinance directly; this module is Forecast-only.
+Volume Profile uses this chain first and falls back to its own
+yfinance path (FX CME-future volume, non-US indices) when the chain
+cannot supply at least two sessions.
 """
 
 from __future__ import annotations
@@ -45,6 +47,7 @@ _HTX_BASES: dict[str, str] = {
     "TON": "tonusdt",
     "SUI": "suiusdt",
     "PEPE": "pepeusdt",
+    "TRUMP": "trumpusdt",
 }
 
 # Display aliases → HTX spot symbols (lowercase, quote USDT).

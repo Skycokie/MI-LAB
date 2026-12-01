@@ -17,7 +17,9 @@ import pandas as pd
 
 from modules import disk_cache, orderflow
 
-_CACHE_TTL_SEC = 180
+# 60s: absorption is the overlay on the live-synced VP / Footprint boards,
+# so keep its staleness in line with the footprint TTL.
+_CACHE_TTL_SEC = 60
 
 
 def _safe_float(value: Any) -> float | None:

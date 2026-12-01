@@ -34,7 +34,7 @@ export const DEFAULT_CFD_WATCHLIST: WatchItem[] = [
 
 /** Bumped so Chrome localStorage picks up the trimmed 12-symbol set. */
 const STORAGE_KEY = "mil.watchlist.v6";
-const CRYPTO_STORAGE_KEY = "mil.crypto.watchlist.v4";
+const CRYPTO_STORAGE_KEY = "mil.crypto.watchlist.v5";
 const INDICES_STORAGE_KEY = "mil.indices.watchlist.v3";
 const FOREX_STORAGE_KEY = "mil.forex.watchlist.v3";
 
@@ -54,6 +54,7 @@ export const DEFAULT_CRYPTO_WATCHLIST: WatchItem[] = [
   { symbol: "ETH.US", addedAt: "default" },
   { symbol: "SOL.US", addedAt: "default" },
   { symbol: "XRP.US", addedAt: "default" },
+  { symbol: "TRUMP.US", label: "Trump (Official)", addedAt: "default" },
 ];
 
 /** Index CFDs (Trading212-style) → Yahoo futures / cash indices. */

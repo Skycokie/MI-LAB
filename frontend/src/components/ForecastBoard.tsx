@@ -12,10 +12,15 @@ import {
   fetchJson,
   isForecastUnavailable,
   withRefresh,
+  type ForecastCandle,
   type ForecastResponse,
 } from "@/lib/api";
 import { useLab } from "@/context/LabContext";
+import { useLiveSync } from "@/lib/useLiveSync";
+import LiveSyncBadge from "@/components/LiveSyncBadge";
 import IctForecastPanel from "@/components/IctForecastPanel";
+import SweepReclaimPanel from "@/components/SweepReclaimPanel";
+import TokenNoveltyChart from "@/components/TokenNoveltyChart";
 import TimeframeToggle from "@/components/TimeframeToggle";
 import { priceDecimals, priceMinMove } from "@/lib/format";
 
@@ -29,10 +34,22 @@ export default function ForecastBoard() {
 
   const [interval, setIntervalTf] = useState("5m");
   const [predLen, setPredLen] = useState("24");
+  const [conditioned, setConditioned] = useState(true);
   const [data, setData] = useState<ForecastResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [fetchedFor, setFetchedFor] = useState<string | null>(null);
-  const requestKey = `${symbol}|${interval}|${predLen}|${refreshKey}`;
+  // Live sync la 30s, ca panoul ICT de mai jos. Tick-urile NU trimit
+  // refresh=true: inferența Kronos e serializată în backend, iar cache-ul
+  // de 90s decide regenerarea — la expirare, următorul tick primește bare
+  // noi + predicție nouă. Un poll forțat ar întoarce doar MODEL_BUSY.
+  const sync = useLiveSync(30_000);
+  const { autoKey, markSynced } = sync;
+  const hasDataRef = useRef(false);
+  // refresh=true se trimite o singură dată per apăsare de Refresh global,
+  // nu la fiecare tick (altfel fiecare minut ar forța o inferență nouă).
+  const forcedUpToRef = useRef(0);
+  const requestKey = `${symbol}|${interval}|${predLen}|${conditioned}|${refreshKey}|${autoKey}`;
 
   useEffect(() => {
     let cancelled = false;
@@ -42,11 +59,13 @@ export default function ForecastBoard() {
       // Cap at Railway-safe lookback (backend also clamps via KRONOS_MAX_LOOKBACK).
       lookback: "256",
       pred_len: predLen,
+      conditioned: conditioned ? "true" : "false",
+      n_traj: "16",
     });
-    const path = withRefresh(
-      `/api/forecast/${encodeURIComponent(symbol)}?${qs}`,
-      refreshKey,
-    );
+    const forceThisLoad = refreshKey > forcedUpToRef.current;
+    const path = forceThisLoad
+      ? withRefresh(`/api/forecast/${encodeURIComponent(symbol)}?${qs}`, refreshKey)
+      : `/api/forecast/${encodeURIComponent(symbol)}?${qs}`;
 
     const load = (attempt: number) => {
       fetchJson<ForecastResponse>(path)
@@ -62,8 +81,12 @@ export default function ForecastBoard() {
             retryTimer = setTimeout(() => load(attempt + 1), 5000);
             return;
           }
+          hasDataRef.current = true;
+          forcedUpToRef.current = refreshKey;
           setData(json);
           setError(null);
+          setSyncError(null);
+          markSynced();
           setFetchedFor(requestKey);
         })
         .catch((err: Error) => {
@@ -76,8 +99,13 @@ export default function ForecastBoard() {
             retryTimer = setTimeout(() => load(attempt + 1), 5000 * (attempt + 1));
             return;
           }
-          setError(msg);
-          setData(null);
+          // La re-sincronizare păstrăm forecast-ul vechi pe ecran.
+          if (hasDataRef.current) {
+            setSyncError(msg);
+          } else {
+            setError(msg);
+            setData(null);
+          }
           setFetchedFor(requestKey);
         });
     };
@@ -88,24 +116,32 @@ export default function ForecastBoard() {
       cancelled = true;
       if (retryTimer) clearTimeout(retryTimer);
     };
-  }, [symbol, interval, predLen, refreshKey, requestKey]);
+  }, [symbol, interval, predLen, conditioned, refreshKey, requestKey, markSynced]);
 
-  const loading = fetchedFor !== requestKey;
+  // Prima încărcare blochează ecranul; re-sincronizările rulează în fundal
+  // și păstrează forecast-ul existent pe ecran.
+  const hasForecast = !!data && !isForecastUnavailable(data);
+  const loading = fetchedFor !== requestKey && !hasForecast;
+  const syncing = fetchedFor !== requestKey && hasForecast;
 
   const sourceCaption = (() => {
     if (!data || isForecastUnavailable(data)) {
       return "Kronos-mini · experimental · Yahoo delayed ~15m · not trading advice";
     }
+    const ictTag = data.conditioned ? " · ICT-conditioned" : "";
     if (data.delayed || data.source.startsWith("yahoo")) {
-      return "Kronos-mini · experimental · Yahoo delayed ~15m · not trading advice";
+      return `Kronos-mini${ictTag} · experimental · Yahoo delayed ~15m · not trading advice`;
+    }
+    if (data.source.startsWith("capital")) {
+      return `Kronos-mini${ictTag} · experimental · Capital live · not trading advice`;
     }
     if (data.source.startsWith("alpaca")) {
-      return "Kronos-mini · experimental · Alpaca live · not trading advice";
+      return `Kronos-mini${ictTag} · experimental · Alpaca live · not trading advice`;
     }
     if (data.source.startsWith("htx")) {
-      return "Kronos-mini · experimental · HTX live · not trading advice";
+      return `Kronos-mini${ictTag} · experimental · HTX live · not trading advice`;
     }
-    return `Kronos-mini · experimental · ${data.source} · not trading advice`;
+    return `Kronos-mini${ictTag} · experimental · ${data.source} · not trading advice`;
   })();
 
   const header = (
@@ -118,6 +154,25 @@ export default function ForecastBoard() {
         <p className="text-xs text-zinc-500">{sourceCaption}</p>
       </div>
       <div className="flex flex-wrap items-center gap-3">
+        <LiveSyncBadge
+          live={sync.live}
+          onToggle={sync.toggleLive}
+          lastSyncAt={sync.lastSyncAt}
+          syncing={syncing}
+          intervalSec={30}
+        />
+        <button
+          type="button"
+          onClick={() => setConditioned((v) => !v)}
+          className={`rounded border px-2 py-1 text-[11px] font-medium transition ${
+            conditioned
+              ? "border-sky-500/50 bg-sky-500/10 text-sky-300"
+              : "border-zinc-700 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200"
+          }`}
+          title="Ponderează N traiectorii Kronos pe magneții ICT (FVG/sweep)"
+        >
+          {conditioned ? "ICT-conditioned ON" : "ICT-conditioned OFF"}
+        </button>
         <TimeframeToggle
           value={interval}
           options={INTERVALS}
@@ -134,35 +189,24 @@ export default function ForecastBoard() {
     </div>
   );
 
-  if (loading) {
-    return (
-      <div className="space-y-3">
-        {header}
-        <div className="flex h-[440px] items-center justify-center text-sm text-zinc-500">
+  const kronosReady =
+    !loading && !error && data != null && !isForecastUnavailable(data);
+
+  return (
+    <div className="space-y-3">
+      {header}
+      {loading && (
+        <div className="flex h-[280px] items-center justify-center text-sm text-zinc-500">
           Loading forecast for {symbol}… (first run may download the model)
         </div>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="space-y-3">
-        {header}
+      )}
+      {error && (
         <div className="rounded border border-red-500/40 bg-red-500/10 p-4 text-sm text-red-300">
           {error}
         </div>
-      </div>
-    );
-  }
-
-  if (!data) return null;
-
-  if (isForecastUnavailable(data)) {
-    return (
-      <div className="space-y-3">
-        {header}
-        <div className="flex min-h-[320px] flex-col justify-center gap-4 rounded-lg border border-zinc-800 bg-zinc-900/60 px-6 py-10">
+      )}
+      {!loading && !error && data && isForecastUnavailable(data) && (
+        <div className="flex min-h-[240px] flex-col justify-center gap-4 rounded-lg border border-zinc-800 bg-zinc-900/60 px-6 py-10">
           <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-zinc-500">
             {data.reason || "Kronos unavailable"}
           </p>
@@ -178,35 +222,72 @@ export default function ForecastBoard() {
             </code>
           )}
         </div>
-        <IctForecastPanel
-          symbol={symbol}
-          kronosInterval={interval}
-          refreshKey={refreshKey}
-        />
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-3">
-      {header}
-      <p className="text-[11px] text-zinc-600">{data.disclaimer}</p>
-      <ForecastChart
-        history={data.history}
-        forecast={data.forecast}
-        symbol={data.ticker}
-      />
-      <p className="text-xs text-zinc-500">
-        Solid = history · dashed-style forecast candles = next {data.pred_len}{" "}
-        × {data.interval} · model {data.model}
-      </p>
+      )}
+      {syncError && hasForecast && (
+        <p className="text-[11px] text-amber-500/80">
+          Re-sincronizare eșuată ({syncError}) — se afișează ultimul forecast.
+          Predicția se regenerează la expirarea cache-ului backend (~90s).
+        </p>
+      )}
+      {kronosReady && data && !isForecastUnavailable(data) && (
+        <>
+          <p className="text-[11px] text-zinc-600">{data.disclaimer}</p>
+          <ForecastChart
+            key={`${data.ticker}|${data.interval}|${data.pred_len}|${data.conditioned ? "ict" : "base"}`}
+            history={data.history}
+            forecast={data.forecast}
+            forecastConditioned={data.forecast_conditioned}
+            symbol={data.ticker}
+          />
+          <p className="text-xs text-zinc-500">
+            Solid = history · amber = baseline Kronos
+            {data.forecast_conditioned
+              ? " · sky = ICT-conditioned (mediană ponderată)"
+              : ""}
+            {" · "}
+            next {data.pred_len} × {data.interval} · model {data.model}
+            {"generated_at" in data && data.generated_at
+              ? ` · predicție generată la ${new Date(
+                  data.generated_at * 1000,
+                ).toLocaleTimeString("ro-RO", { hour12: false })} (regenerare automată ~90s)`
+              : ""}
+          </p>
+          {data.confluence && (
+            <p className="text-[11px] text-sky-300/90">
+              Confluență ICT: hit-rate traiectorii{" "}
+              {(data.confluence.hit_rate * 100).toFixed(0)}% · scor max{" "}
+              {data.confluence.score_max.toFixed(2)} · concentrație{" "}
+              {(data.confluence.weight_concentration * 100).toFixed(0)}%
+              {data.ict_state?.bias
+                ? ` · bias ${data.ict_state.bias}`
+                : ""}
+              {data.ict_state?.target != null
+                ? ` · target ${data.ict_state.target}`
+                : ""}
+              {data.ict_state?.invalidation != null
+                ? ` · invalidare ${data.ict_state.invalidation}`
+                : ""}
+            </p>
+          )}
+          <TokenNoveltyChart
+            symbol={symbol}
+            interval={interval}
+            refreshKey={refreshKey}
+          />
+        </>
+      )}
       <IctForecastPanel
         symbol={symbol}
         kronosInterval={interval}
-        kronosHistory={data.history}
-        kronosForecast={data.forecast}
+        kronosHistory={kronosReady && data && !isForecastUnavailable(data) ? data.history : undefined}
+        kronosForecast={
+          kronosReady && data && !isForecastUnavailable(data)
+            ? data.forecast_conditioned ?? data.forecast
+            : undefined
+        }
         refreshKey={refreshKey}
       />
+      <SweepReclaimPanel symbol={symbol} refreshKey={refreshKey} />
     </div>
   );
 }
@@ -214,25 +295,19 @@ export default function ForecastBoard() {
 function ForecastChart({
   history,
   forecast,
+  forecastConditioned,
   symbol,
 }: {
-  history: Array<{
-    time: number;
-    open: number;
-    high: number;
-    low: number;
-    close: number;
-  }>;
-  forecast: Array<{
-    time: number;
-    open: number;
-    high: number;
-    low: number;
-    close: number;
-  }>;
+  history: ForecastCandle[];
+  forecast: ForecastCandle[];
+  forecastConditioned?: ForecastCandle[];
   symbol: string;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  // Păstrează zoom-ul între re-sincronizări (componenta e remontată la
+  // schimbarea simbolului/intervalului prin key, deci range-ul salvat se
+  // aplică doar pe aceeași configurație).
+  const rangeRef = useRef<{ from: number; to: number } | null>(null);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -258,6 +333,12 @@ function ForecastChart({
       },
     });
 
+    const priceFmt = {
+      type: "price" as const,
+      precision: priceDecimals(last, symbol),
+      minMove: priceMinMove(last, symbol),
+    };
+
     const histSeries = chart.addSeries(CandlestickSeries, {
       upColor: "#22c55e",
       downColor: "#ef4444",
@@ -265,11 +346,7 @@ function ForecastChart({
       borderDownColor: "#ef4444",
       wickUpColor: "#22c55e",
       wickDownColor: "#ef4444",
-      priceFormat: {
-        type: "price",
-        precision: priceDecimals(last, symbol),
-        minMove: priceMinMove(last, symbol),
-      },
+      priceFormat: priceFmt,
     });
 
     histSeries.setData(
@@ -282,21 +359,18 @@ function ForecastChart({
       })),
     );
 
+    // Baseline Kronos (ghost when conditioned path exists).
+    const hasCond = !!forecastConditioned && forecastConditioned.length > 0;
     const fcSeries = chart.addSeries(CandlestickSeries, {
-      upColor: "rgba(251, 191, 36, 0.55)",
-      downColor: "rgba(251, 146, 60, 0.55)",
-      borderUpColor: "#fbbf24",
-      borderDownColor: "#f97316",
-      wickUpColor: "#fbbf24",
-      wickDownColor: "#f97316",
-      priceFormat: {
-        type: "price",
-        precision: priceDecimals(last, symbol),
-        minMove: priceMinMove(last, symbol),
-      },
+      upColor: hasCond ? "rgba(251, 191, 36, 0.28)" : "rgba(251, 191, 36, 0.55)",
+      downColor: hasCond ? "rgba(251, 146, 60, 0.28)" : "rgba(251, 146, 60, 0.55)",
+      borderUpColor: hasCond ? "rgba(251, 191, 36, 0.55)" : "#fbbf24",
+      borderDownColor: hasCond ? "rgba(249, 115, 22, 0.55)" : "#f97316",
+      wickUpColor: hasCond ? "rgba(251, 191, 36, 0.55)" : "#fbbf24",
+      wickDownColor: hasCond ? "rgba(249, 115, 22, 0.55)" : "#f97316",
+      priceFormat: priceFmt,
     });
 
-    // Bridge: last history close → first forecast open for visual continuity.
     const fcData = forecast.map((c) => ({
       time: c.time as UTCTimestamp,
       open: c.open,
@@ -304,13 +378,48 @@ function ForecastChart({
       low: c.low,
       close: c.close,
     }));
-    if (fcData.length > 0) {
-      fcSeries.setData(fcData);
+    if (fcData.length > 0) fcSeries.setData(fcData);
+
+    if (hasCond && forecastConditioned) {
+      const condSeries = chart.addSeries(CandlestickSeries, {
+        upColor: "rgba(56, 189, 248, 0.55)",
+        downColor: "rgba(14, 165, 233, 0.55)",
+        borderUpColor: "#38bdf8",
+        borderDownColor: "#0ea5e9",
+        wickUpColor: "#38bdf8",
+        wickDownColor: "#0ea5e9",
+        priceFormat: priceFmt,
+      });
+      condSeries.setData(
+        forecastConditioned.map((c) => ({
+          time: c.time as UTCTimestamp,
+          open: c.open,
+          high: c.high,
+          low: c.low,
+          close: c.close,
+        })),
+      );
     }
 
-    chart.timeScale().fitContent();
-    return () => chart.remove();
-  }, [history, forecast, symbol]);
+    if (rangeRef.current) {
+      try {
+        chart.timeScale().setVisibleLogicalRange(rangeRef.current);
+      } catch {
+        chart.timeScale().fitContent();
+      }
+    } else {
+      chart.timeScale().fitContent();
+    }
+    return () => {
+      try {
+        const r = chart.timeScale().getVisibleLogicalRange();
+        if (r) rangeRef.current = { from: r.from, to: r.to };
+      } catch {
+        /* chart already disposed */
+      }
+      chart.remove();
+    };
+  }, [history, forecast, forecastConditioned, symbol]);
 
   return (
     <div

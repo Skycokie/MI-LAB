@@ -20,18 +20,29 @@ export function withRefresh(path: string, refreshKey: number): string {
 }
 
 export async function fetchJson<T>(path: string): Promise<T> {
-  const res = await fetch(apiUrl(path), { cache: "no-store" });
-  if (!res.ok) {
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(apiUrl(path), { cache: "no-store" });
+    if (res.ok) return res.json() as Promise<T>;
+
     let detail = res.statusText;
+    let fromApi = false;
     try {
       const body = await res.json();
       detail = body.detail ?? JSON.stringify(body);
+      fromApi = true;
     } catch {
-      /* ignore */
+      /* not JSON: the proxy answered, not the API */
+    }
+    // A 5xx without a JSON body means the proxy hop failed (typically the API
+    // closed an idle keep-alive socket just as the proxy reused it: ECONNRESET,
+    // shown as a bare "Internal Server Error"). GETs are idempotent, so retry
+    // once on a fresh connection before surfacing it.
+    if (!fromApi && res.status >= 500 && attempt === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      continue;
     }
     throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
   }
-  return res.json() as Promise<T>;
 }
 
 export type GexLevel = {
@@ -145,6 +156,9 @@ export type VolumeProfileResponse = {
   symbol: string;
   yahoo_symbol: string;
   proxy_note: string | null;
+  /** capital_cfd, then the Forecast chain: htx | alpaca | alpaca_iex | yahoo. */
+  data_source?: string;
+  live?: boolean;
   session_date: string;
   interval: string;
   bins: number;
@@ -229,10 +243,17 @@ export type QuoteRow = {
   change: number;
   change_pct: number;
   as_of: string;
+  /** Provider that served the price: htx | capital | alpaca | yahoo. */
+  source?: string;
+  source_label?: string;
+  live?: boolean;
+  delayed?: boolean;
 };
 
 export type QuotesResponse = {
   count: number;
+  live_count?: number;
+  delayed_count?: number;
   quotes: QuoteRow[];
   errors: Array<{ symbol: string; error: string }>;
 };
@@ -316,15 +337,103 @@ export type ForecastAvailable = {
   tokenizer?: string;
   delayed: boolean;
   source: string;
+  /** Epoch seconds when the backend ran this inference. */
+  generated_at?: number;
   disclaimer: string;
   history: ForecastCandle[];
   forecast: ForecastCandle[];
+  /** Present when ?conditioned=true */
+  conditioned?: boolean;
+  forecast_conditioned?: ForecastCandle[];
+  band_p25?: ForecastCandle[];
+  band_p75?: ForecastCandle[];
+  ict_state?: {
+    bias?: string;
+    trend?: string;
+    target?: number | null;
+    invalidation?: number | null;
+    magnet_bsl?: number | null;
+    magnet_ssl?: number | null;
+    atr?: number;
+    nearest_fvg?: {
+      type: string;
+      ce: number;
+      top: number;
+      bottom: number;
+      status: string;
+    } | null;
+    recent_sweep?: Record<string, unknown> | null;
+  };
+  confluence?: {
+    score_mean: number;
+    score_max: number;
+    hit_rate: number;
+    weight_concentration: number;
+    traj_scores?: number[];
+  };
 };
 
 export type ForecastResponse = ForecastUnavailable | ForecastAvailable;
 
 export function isForecastUnavailable(
   data: ForecastResponse,
+): data is ForecastUnavailable {
+  return data.available === false;
+}
+
+export type TokenBar = {
+  time: number;
+  s1: number;
+  s2: number;
+  recon_err: number;
+  token_changed: boolean;
+  novelty: number;
+};
+
+export type TokenMarker = {
+  time: number;
+  idx?: number;
+  kind: "sweep" | "fvg" | string;
+  label: string;
+  side: "bull" | "bear" | string;
+  level: number;
+  top?: number;
+  bottom?: number;
+};
+
+export type TokenSeriesAvailable = {
+  available: true;
+  ticker: string;
+  yahoo_symbol: string;
+  proxy_note: string | null;
+  interval: string;
+  lookback: number;
+  source: string;
+  delayed: boolean;
+  model: string;
+  novelty_definition?: string;
+  bars: TokenBar[];
+  markers: TokenMarker[];
+  ict_state?: {
+    bias?: string;
+    trend?: string;
+    target?: number | null;
+    invalidation?: number | null;
+    atr?: number;
+  } | null;
+  stats?: {
+    novelty_mean: number;
+    novelty_p90: number;
+    token_change_rate: number;
+    unique_s1: number;
+    unique_s2: number;
+  };
+};
+
+export type TokenSeriesResponse = ForecastUnavailable | TokenSeriesAvailable;
+
+export function isTokenSeriesUnavailable(
+  data: TokenSeriesResponse,
 ): data is ForecastUnavailable {
   return data.available === false;
 }
@@ -621,6 +730,89 @@ export type SmcResponse = {
   candles: SmcCandle[];
 };
 
+export type SweepEvent = {
+  idx: number;
+  time: number;
+  ro_time: string | null;
+  type: string;
+  label: string;
+  side: "LONG" | "SHORT" | string;
+  level: number;
+  wick: number;
+  depth_atr: number;
+  depth_bucket: string;
+  target: number | null;
+  reclaim_idx: number | null;
+  reclaim_bars: number | null;
+  displacement: boolean;
+  displacement_kind: string | null;
+  aligned_htf: boolean | null;
+  in_killzone: boolean | null;
+  category: string;
+  result: "WIN" | "FAIL" | "TIMEOUT" | string;
+  bars_to_result: number | null;
+  r_multiple: number | null;
+};
+
+export type SweepStatCategory = {
+  key: string;
+  label: string;
+  n: number;
+  wins: number;
+  fails: number;
+  timeouts: number;
+  win_rate: number | null;
+  avg_r: number | null;
+  small_sample: boolean;
+  grade: "A" | "B" | "C" | string;
+};
+
+export type SweepPlan = {
+  side: "LONG" | "SHORT" | string;
+  entry: number;
+  stop: number;
+  t1: number | null;
+  t2: number | null;
+  rr1: number | null;
+  rr2: number | null;
+  invalidation: string;
+};
+
+export type SweepLive = {
+  state: "WAIT" | "SWEPT" | "RECLAIMED" | "ENTRY_ZONE" | string;
+  label: string;
+  sweep: SweepEvent | null;
+  plan: SweepPlan | null;
+  current_price?: number;
+  distance_to_entry?: number;
+  grade: "A" | "B" | "C" | string;
+  grade_category: SweepStatCategory | null;
+};
+
+export type SweepResponse = {
+  symbol: string;
+  interval: string;
+  timezone: string;
+  data_source?: string;
+  feed_symbol?: string;
+  yahoo_symbol?: string;
+  proxy_note?: string | null;
+  last_bar_time_ro?: string | null;
+  current_price: number;
+  atr: number;
+  htf_trend: string | null;
+  killzone: SmcKillzone;
+  live: SweepLive;
+  stats: {
+    min_sample: number;
+    horizon_bars: number;
+    total_events: number;
+    categories: SweepStatCategory[];
+  };
+  events: SweepEvent[];
+  disclaimer: string;
+};
+
 export type NewsItem = {
   title: string;
   summary: string | null;
@@ -645,6 +837,42 @@ export type NewsResponse = {
   errors?: string[];
   providers?: { financial_datasets: boolean; alpaca: boolean };
   as_of?: string;
+};
+
+export type SentimentItem = {
+  symbol: string;
+  available: boolean;
+  message?: string;
+  epic?: string;
+  long_pct?: number;
+  short_pct?: number;
+  crowd?: string;
+  extreme?: boolean;
+  delta_15m?: number | null;
+  delta_1h?: number | null;
+  delta_day?: number | null;
+  ts?: number;
+  age_sec?: number;
+  trend_15m?: string | null;
+  trend_1h?: string | null;
+  vs_trend?: "with_trend" | "against_trend" | "unknown";
+  source?: string;
+};
+
+export type SentimentResponse = {
+  available: boolean;
+  source: string;
+  disclaimer: string;
+  count: number;
+  items: SentimentItem[];
+};
+
+export type SentimentHistoryResponse = {
+  symbol: string;
+  hours: number;
+  count: number;
+  points: Array<{ ts: number; long_pct: number; short_pct: number }>;
+  source: string;
 };
 
 export type AlertSeverity = "info" | "warn" | "critical";
