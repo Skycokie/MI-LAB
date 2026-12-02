@@ -19,6 +19,7 @@ import logging
 import os
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pandas as pd
@@ -147,6 +148,118 @@ def _mid(price: dict[str, Any] | None) -> float:
     if bid > 0 and ask > 0:
         return (bid + ask) / 2.0
     return bid or ask
+
+
+def _bid_ask(price: dict[str, Any] | None) -> tuple[float, float]:
+    if not price:
+        return float("nan"), float("nan")
+    bid = float(price.get("bid") or 0) or float("nan")
+    ask = float(price.get("ask") or 0) or float("nan")
+    return bid, ask
+
+
+def fetch_capital_history(
+    display: str,
+    interval: str,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    *,
+    window_days: int = 3,
+) -> tuple[pd.DataFrame, dict[str, Any]] | None:
+    """
+    Paginated Capital.com OHLCV with separate bid/ask columns.
+
+    Windows of `window_days` (default 3) keep each request under the
+    1000-bar cap. Columns: Open/High/Low/Close (mid), BidOpen/AskOpen/
+    BidHigh/AskHigh/BidLow/AskLow/BidClose/AskClose, Volume.
+    """
+    epic = capital_epic(display)
+    resolution = _RESOLUTION.get(interval)
+    if not epic or not resolution or not capital_configured():
+        return None
+
+    now = datetime.now(timezone.utc)
+    end_ts = end.astimezone(timezone.utc) if end else now
+    start_ts = (
+        start.astimezone(timezone.utc)
+        if start
+        else end_ts - timedelta(days=120)
+    )
+    if start_ts >= end_ts:
+        return None
+
+    records: list[dict[str, Any]] = []
+    index: list[pd.Timestamp] = []
+    cursor = start_ts
+    windows = 0
+    while cursor < end_ts and windows < 80:
+        windows += 1
+        chunk_end = min(cursor + timedelta(days=window_days), end_ts)
+        params: dict[str, Any] = {
+            "resolution": resolution,
+            "max": _MAX_BARS.get(interval, 1000),
+            "from": cursor.strftime("%Y-%m-%dT%H:%M:%S"),
+            "to": chunk_end.strftime("%Y-%m-%dT%H:%M:%S"),
+        }
+        try:
+            resp = _SESSION.get(f"/api/v1/prices/{epic}", params=params)
+            if resp.status_code != 200:
+                logger.warning(
+                    "Capital history %s %s→%s HTTP %s",
+                    epic, params["from"], params["to"], resp.status_code,
+                )
+                cursor = chunk_end
+                continue
+            rows = resp.json().get("prices") or []
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Capital history failed for %s: %s", epic, exc)
+            return None
+
+        for row in rows:
+            try:
+                ts = pd.Timestamp(row["snapshotTimeUTC"])
+                if ts.tzinfo is None:
+                    ts = ts.tz_localize("UTC")
+                o_b, o_a = _bid_ask(row.get("openPrice"))
+                h_b, h_a = _bid_ask(row.get("highPrice"))
+                l_b, l_a = _bid_ask(row.get("lowPrice"))
+                c_b, c_a = _bid_ask(row.get("closePrice"))
+                o, h = _mid(row.get("openPrice")), _mid(row.get("highPrice"))
+                lo, c = _mid(row.get("lowPrice")), _mid(row.get("closePrice"))
+                if not all(pd.notna(v) and v > 0 for v in (o, h, lo, c)):
+                    continue
+                index.append(ts)
+                records.append(
+                    {
+                        "Open": o, "High": h, "Low": lo, "Close": c,
+                        "BidOpen": o_b, "AskOpen": o_a,
+                        "BidHigh": h_b, "AskHigh": h_a,
+                        "BidLow": l_b, "AskLow": l_a,
+                        "BidClose": c_b, "AskClose": c_a,
+                        "Volume": float(row.get("lastTradedVolume") or 0),
+                    }
+                )
+            except (KeyError, TypeError, ValueError):
+                continue
+        cursor = chunk_end
+        time.sleep(0.12)
+
+    if len(records) < 32:
+        return None
+    df = pd.DataFrame(records, index=pd.DatetimeIndex(index))
+    df = df[~df.index.duplicated(keep="last")].sort_index()
+    meta: dict[str, Any] = {
+        "epic": epic,
+        "source": "capital",
+        "start": str(df.index[0]),
+        "end": str(df.index[-1]),
+        "bars": len(df),
+        "note": (
+            f"Capital.com CFD history {display.upper().strip()}->{epic} "
+            f"(bid/ask, {len(df)} bars)"
+        ),
+    }
+    return df, meta
 
 
 def fetch_capital_bars(

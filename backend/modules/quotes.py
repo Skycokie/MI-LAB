@@ -31,6 +31,41 @@ logger = logging.getLogger(__name__)
 _LIVE_TTL_SEC = 30
 _YAHOO_TTL_SEC = 120
 
+
+def _session_info(display: str, source: str) -> tuple[str, bool]:
+    """(session label, stale) for UI badges.
+
+    stale = the price is not from a currently-open live session
+    (US equity outside RTH, or any Yahoo-delayed row).
+    """
+    sym = display.upper().strip()
+    if market_data.is_crypto_symbol(sym):
+        return "24/7", source == "yahoo"
+    if is_fx_pair(sym):
+        return "24/5", source == "yahoo"
+    if capital_data.capital_epic(sym):
+        return "CFD", source == "yahoo"
+    plain = sym[:-3] if sym.endswith(".US") else sym
+    if re.fullmatch(r"[A-Z]{1,6}", plain or ""):
+        try:
+            now_et = pd.Timestamp.now(tz="America/New_York")
+        except Exception:  # noqa: BLE001
+            return "US", source == "yahoo"
+        mins = now_et.hour * 60 + now_et.minute
+        weekday = now_et.weekday()
+        if weekday >= 5:
+            session = "închis"
+        elif 9 * 60 + 30 <= mins < 16 * 60:
+            session = "deschis"
+        elif 4 * 60 <= mins < 9 * 60 + 30:
+            session = "pre-market"
+        elif 16 * 60 <= mins < 20 * 60:
+            session = "după închidere"
+        else:
+            session = "închis"
+        return session, session == "închis" or source == "yahoo"
+    return "index", source == "yahoo"
+
 _SOURCE_LABEL = {
     "htx": "HTX live",
     "capital": "Capital live",
@@ -63,6 +98,7 @@ def _base_row(
     change_pct = (change / prev * 100.0) if prev else 0.0
     px_dp, chg_dp = _dp_for(display, float(price), change)
     live = source != "yahoo"
+    session, stale = _session_info(display, source)
     return {
         "symbol": display.upper().strip(),
         "yahoo_symbol": yahoo,
@@ -78,6 +114,8 @@ def _base_row(
         "source_label": _SOURCE_LABEL.get(source, source),
         "live": live,
         "delayed": not live,
+        "session": session,
+        "stale": stale,
     }
 
 

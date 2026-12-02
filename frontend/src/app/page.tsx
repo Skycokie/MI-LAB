@@ -10,6 +10,7 @@ import {
   CandlestickChart,
   CircleDollarSign,
   Crosshair,
+  FlaskConical,
   Landmark,
   Layers,
   Newspaper,
@@ -34,6 +35,7 @@ import BasisBoard from "@/components/BasisBoard";
 import SmcBoard from "@/components/SmcBoard";
 import ForecastBoard from "@/components/ForecastBoard";
 import SentimentBoard from "@/components/SentimentBoard";
+import ResearchBoard from "@/components/ResearchBoard";
 import { DEFAULT_CFD_WATCHLIST } from "@/lib/watchlist";
 import { LabProvider, useLab, type LabTab } from "@/context/LabContext";
 
@@ -134,6 +136,12 @@ const TABS: { id: LabTab; label: string; hint: string; icon: typeof Activity }[]
       label: "Sentiment",
       hint: "Capital.com client long/short % · extreme ≥70% · vs trend 15m/1h",
       icon: Users,
+    },
+    {
+      id: "research",
+      label: "Cercetare",
+      hint: "Verdicturi backtest · jurnal forward-test · alerte grad A",
+      icon: FlaskConical,
     },
   ];
 
@@ -537,6 +545,12 @@ function LabShell() {
         {tab === "sentiment" && (
           <section className="rounded-lg border border-zinc-800 bg-zinc-950 p-4 sm:p-5">
             <SentimentBoard />
+          </section>
+        )}
+
+        {tab === "research" && (
+          <section className="rounded-lg border border-zinc-800 bg-zinc-950 p-4 sm:p-5">
+            <ResearchBoard />
           </section>
         )}
 

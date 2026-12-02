@@ -553,6 +553,19 @@ def live_state_from_events(
     if risk > 0 and t2 is not None:
         rr2 = ((t2 - entry) / risk) if side == "LONG" else ((entry - t2) / risk)
 
+    # Honest stop: at least 0.75 ATR from entry AND 0.3 ATR beyond the wick.
+    if side == "LONG":
+        honest_stop = min(wick - 0.30 * atr, entry - 0.75 * atr)
+    else:
+        honest_stop = max(wick + 0.30 * atr, entry + 0.75 * atr)
+    h_risk = abs(entry - honest_stop)
+    h_rr1 = h_rr2 = None
+    if h_risk > 0 and t1 is not None:
+        h_rr1 = ((t1 - entry) / h_risk) if side == "LONG" else ((entry - t1) / h_risk)
+    if h_risk > 0 and t2 is not None:
+        h_rr2 = ((t2 - entry) / h_risk) if side == "LONG" else ((entry - t2) / h_risk)
+    stop_atr = (risk / atr) if atr > 0 else None
+
     plan = None
     if state == "ENTRY_ZONE":
         plan = {
@@ -563,6 +576,11 @@ def live_state_from_events(
             "t2": round(float(t2), dp) if t2 is not None else None,
             "rr1": round(rr1, 2) if rr1 is not None else None,
             "rr2": round(rr2, 2) if rr2 is not None else None,
+            "honest_stop": round(float(honest_stop), dp),
+            "honest_rr1": round(h_rr1, 2) if h_rr1 is not None else None,
+            "honest_rr2": round(h_rr2, 2) if h_rr2 is not None else None,
+            "stop_atr": round(stop_atr, 2) if stop_atr is not None else None,
+            "sub_atr_stop": bool(stop_atr is not None and stop_atr < 0.75),
             "invalidation": (
                 f"închidere dincolo de wick-ul sweep-ului ({wick:.{dp}f})"
             ),
@@ -589,6 +607,39 @@ def _killzone_flag_for_ts(ts_ro: pd.Timestamp) -> bool:
         (13 * 60 + 30, 16 * 60),
     ]
     return any(a <= mins < b for a, b in zones)
+
+
+def _alpaca_equity_bars(
+    symbol: str,
+    yahoo_symbol: str,
+    interval: str,
+    max_bars: int,
+    meta: dict[str, Any],
+) -> pd.DataFrame | None:
+    """Plain US equities from Alpaca IEX (live) before the Yahoo fallback."""
+    if market_data.is_crypto_symbol(symbol) or is_fx_pair(symbol):
+        return None
+    plain = symbol.upper().strip()
+    if plain.endswith(".US"):
+        plain = plain[:-3]
+    if not plain.isalnum() or not market_data.alpaca_configured():
+        return None
+    try:
+        hist, source = market_data.fetch_history(plain, yahoo_symbol, interval, max_bars)
+    except Exception:  # noqa: BLE001
+        return None
+    if source != "alpaca" or hist is None or len(hist) < 40:
+        return None
+    df = hist.rename(columns={
+        "open": "Open", "high": "High", "low": "Low",
+        "close": "Close", "volume": "Volume",
+    })
+    if "Volume" not in df.columns:
+        df["Volume"] = 0.0
+    meta["data_source"] = "alpaca"
+    meta["feed_symbol"] = plain
+    meta["proxy_note"] = "Alpaca IEX live (US equity)"
+    return df[["Open", "High", "Low", "Close", "Volume"]].copy()
 
 
 def _load_bars(symbol: str, interval: str, max_bars: int = 1000) -> tuple[pd.DataFrame, dict[str, Any]]:
@@ -626,6 +677,10 @@ def _load_bars(symbol: str, interval: str, max_bars: int = 1000) -> tuple[pd.Dat
             )
             meta["feed_symbol"] = str(alpaca_meta["proxy_symbol"])
             meta["proxy_note"] = str(alpaca_meta["note"])
+        elif (eq_df := _alpaca_equity_bars(
+            symbol, yahoo_symbol, interval, max_bars, meta
+        )) is not None:
+            raw_df = eq_df
         else:
             try:
                 period = _INTERVAL_PERIOD.get(interval, "10d")

@@ -583,7 +583,9 @@ export default function WatchlistBoard({
                       <span className="text-zinc-600">…</span>
                     ) : q ? (
                       <>
-                        {fmtPriceFor(q.price, item.symbol)}
+                        <span className={q.stale ? "opacity-50" : undefined}>
+                          {fmtPriceFor(q.price, item.symbol)}
+                        </span>
                         <div className="mt-0.5 font-sans text-[10px]">
                           {q.live ? (
                             <span className="font-medium text-emerald-400">
@@ -598,6 +600,19 @@ export default function WatchlistBoard({
                             <span className="text-zinc-600">
                               {" "}
                               · {quoteAsOfLabel(q.as_of)}
+                            </span>
+                          ) : null}
+                          {q.session ? (
+                            <span
+                              className={
+                                q.stale
+                                  ? "ml-1 rounded bg-zinc-800 px-1 py-px font-medium text-zinc-500"
+                                  : "ml-1 rounded bg-sky-500/15 px-1 py-px font-medium text-sky-300"
+                              }
+                            >
+                              {q.stale
+                                ? `${q.session} · date neactuale`
+                                : q.session}
                             </span>
                           ) : null}
                         </div>

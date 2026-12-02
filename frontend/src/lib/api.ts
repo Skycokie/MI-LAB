@@ -248,6 +248,10 @@ export type QuoteRow = {
   source_label?: string;
   live?: boolean;
   delayed?: boolean;
+  /** Market session: deschis | pre-market | după închidere | închis | CFD | 24/5 | 24/7 | index. */
+  session?: string;
+  /** True when the price is not from a currently-open live session. */
+  stale?: boolean;
 };
 
 export type QuotesResponse = {
@@ -767,6 +771,50 @@ export type SweepStatCategory = {
   grade: "A" | "B" | "C" | string;
 };
 
+export type JournalSignal = {
+  id: number;
+  symbol: string;
+  interval: string;
+  side: string;
+  grade: string;
+  htf_trend?: string | null;
+  entry: number;
+  stop: number;
+  target?: number | null;
+  target_rr?: number | null;
+  sweep_time?: string | null;
+  detected_ro?: string | null;
+  data_source?: string | null;
+  outcome: "OPEN" | "WIN" | "FAIL" | "TIMEOUT" | string;
+  outcome_r?: number | null;
+  outcome_ro?: string | null;
+};
+
+export type JournalStats = {
+  total: number;
+  open: number;
+  resolved: number;
+  wins: number;
+  fails: number;
+  timeouts: number;
+  win_rate: number | null;
+  avg_r: number | null;
+  by_grade: Record<string, { n: number; avg_r: number | null }>;
+  by_symbol: Record<string, { n: number; avg_r: number }>;
+};
+
+export type ResearchVerdict = {
+  name: string;
+  market: string;
+  idea: string;
+  verdict: string;
+  oos_trades: number;
+  expectancy_r: number;
+  baseline: string;
+  note: string;
+  report: string;
+};
+
 export type SweepPlan = {
   side: "LONG" | "SHORT" | string;
   entry: number;
@@ -775,6 +823,14 @@ export type SweepPlan = {
   t2: number | null;
   rr1: number | null;
   rr2: number | null;
+  /** Realistic stop: min 0.75 ATR from entry and 0.3 ATR beyond the wick. */
+  honest_stop?: number | null;
+  honest_rr1?: number | null;
+  honest_rr2?: number | null;
+  /** Original (wick) stop distance in ATR units. */
+  stop_atr?: number | null;
+  /** True when the original wick stop is tighter than 0.75 ATR. */
+  sub_atr_stop?: boolean;
   invalidation: string;
 };
 

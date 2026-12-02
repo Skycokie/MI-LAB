@@ -37,7 +37,7 @@ load_dotenv(Path(__file__).resolve().parent / ".env")
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
-from modules import alerts_engine, alpaca_stream, cvd, kronos_forecast, sentiment_store
+from modules import alerts_engine, alpaca_stream, cvd, kronos_forecast, sentiment_store, signal_journal
 from routers import (
     absorption,
     alerts,
@@ -46,6 +46,7 @@ from routers import (
     forecast,
     footprint,
     gex,
+    journal,
     news,
     scanner,
     sentiment,
@@ -59,6 +60,7 @@ logger = logging.getLogger("mil.alerts")
 
 _ALERT_POLL_SEC = float(os.getenv("ALERT_POLL_SEC", "60"))
 _SENTIMENT_POLL_SEC = float(os.getenv("SENTIMENT_POLL_SEC", "60"))
+_JOURNAL_POLL_SEC = float(os.getenv("JOURNAL_POLL_SEC", "900"))
 
 
 async def _alerts_poller() -> None:
@@ -100,6 +102,21 @@ async def _sentiment_poller() -> None:
         await asyncio.sleep(_SENTIMENT_POLL_SEC)
 
 
+async def _journal_poller() -> None:
+    """Forward-test journal: scan ENTRY_ZONE A/B + resolve outcomes."""
+    await asyncio.sleep(20)
+    while True:
+        try:
+            result = await asyncio.to_thread(signal_journal.run_once)
+            if result.get("recorded") or result.get("closed"):
+                logger.info("journal poll: %s", result)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("journal poller error")
+        await asyncio.sleep(_JOURNAL_POLL_SEC)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Preload Kronos-mini off the request path so the first forecast does not
@@ -107,14 +124,16 @@ async def lifespan(app: FastAPI):
     kronos_forecast.warmup_in_background()
     task = asyncio.create_task(_alerts_poller())
     sentiment_task = asyncio.create_task(_sentiment_poller())
+    journal_task = asyncio.create_task(_journal_poller())
     stream_task = asyncio.create_task(alpaca_stream.run_forever())
     try:
         yield
     finally:
         task.cancel()
         sentiment_task.cancel()
+        journal_task.cancel()
         stream_task.cancel()
-        for t in (task, sentiment_task, stream_task):
+        for t in (task, sentiment_task, journal_task, stream_task):
             try:
                 await t
             except asyncio.CancelledError:
@@ -174,6 +193,7 @@ app.include_router(basis.router)
 app.include_router(smc.router)
 app.include_router(sweep.router)
 app.include_router(sentiment.router)
+app.include_router(journal.router)
 
 @app.get("/")
 def root():
@@ -200,6 +220,10 @@ def root():
             "/api/news/status",
             "/api/sentiment",
             "/api/sentiment/{symbol}",
+            "/api/journal",
+            "/api/journal/stats",
+            "/api/journal/alerts",
+            "/api/research/verdicts",
         ],
     }
 

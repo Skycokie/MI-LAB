@@ -200,27 +200,44 @@ export default function SweepReclaimPanel({ symbol, refreshKey }: Props) {
               Plan {plan.side}
             </h4>
           </div>
+          {plan.sub_atr_stop ? (
+            <p className="mb-2 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-300">
+              Stopul din wick e sub-ATR ({plan.stop_atr?.toFixed(2)}×ATR) —
+              RR-urile brute sunt umflate. Folosește stopul realist.
+            </p>
+          ) : null}
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5 font-mono text-xs">
             <div>
               <div className="text-[10px] uppercase text-zinc-500">Intrare</div>
               <div className="text-zinc-100">{fmt(plan.entry, symbol)}</div>
             </div>
             <div>
-              <div className="text-[10px] uppercase text-zinc-500">Stop</div>
-              <div className="text-red-300">{fmt(plan.stop, symbol)}</div>
+              <div className="text-[10px] uppercase text-zinc-500">
+                Stop realist
+              </div>
+              <div className="text-red-300">
+                {fmt(plan.honest_stop ?? plan.stop, symbol)}
+              </div>
+              <div className="text-[10px] font-sans text-zinc-500">
+                wick {fmt(plan.stop, symbol)}
+              </div>
             </div>
             <div>
               <div className="text-[10px] uppercase text-zinc-500">T1</div>
               <div className="text-emerald-300">
                 {fmt(plan.t1, symbol)}
-                {plan.rr1 != null ? ` (${plan.rr1.toFixed(1)}R)` : ""}
+                {plan.honest_rr1 != null
+                  ? ` (${plan.honest_rr1.toFixed(1)}R)`
+                  : ""}
               </div>
             </div>
             <div>
               <div className="text-[10px] uppercase text-zinc-500">T2 / EQ</div>
               <div className="text-emerald-300/80">
                 {fmt(plan.t2, symbol)}
-                {plan.rr2 != null ? ` (${plan.rr2.toFixed(1)}R)` : ""}
+                {plan.honest_rr2 != null
+                  ? ` (${plan.honest_rr2.toFixed(1)}R)`
+                  : ""}
               </div>
             </div>
             <div>

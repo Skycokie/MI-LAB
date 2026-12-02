@@ -26,7 +26,8 @@ export type LabTab =
   | "vp"
   | "fp"
   | "forecast"
-  | "sentiment";
+  | "sentiment"
+  | "research";
 export type OpenTarget =
   | "gex"
   | "vp"
@@ -65,6 +66,7 @@ const LAB_TABS: LabTab[] = [
   "fp",
   "forecast",
   "sentiment",
+  "research",
 ];
 
 function tabFromSearch(search: string): LabTab | null {
