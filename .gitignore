@@ -29,3 +29,4 @@ Thumbs.db
 .vscode/
 .cursor/mcp.json
 *.log
+.railway/node_modules/

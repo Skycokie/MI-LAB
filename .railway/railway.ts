@@ -4,7 +4,7 @@ import { defineRailway, project, service } from "railway/iac";
 // See https://docs.railway.com/infrastructure-as-code#multi-repo-projects
 export const partial = "market-institutional-lab";
 export default defineRailway(() => {
-  const marketInstitutionalLab = service("market-institutional-lab", {
+  const marketInstitutionalLab = service("backend", {
     // dockerfilePath from CaC: "Dockerfile"
     // builder from CaC: "DOCKERFILE"
     healthcheck: "/",
