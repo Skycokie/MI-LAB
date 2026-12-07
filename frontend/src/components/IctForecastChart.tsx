@@ -19,7 +19,7 @@ import type { CanvasRenderingTarget2D } from "fancy-canvas";
 import type { SmcFvg, SmcLiquidityLevel, SmcResponse } from "@/lib/api";
 import { fmtPriceFor, isFxSymbol, priceDecimals } from "@/lib/format";
 
-type ZoneBox = {
+export type ZoneBox = {
   id: string;
   startTime: UTCTimestamp;
   endTime: UTCTimestamp;
@@ -99,7 +99,7 @@ class ZonesView implements IPrimitivePaneView {
   }
 }
 
-class ZonesPrimitive implements ISeriesPrimitive<Time> {
+export class ZonesPrimitive implements ISeriesPrimitive<Time> {
   boxes: ZoneBox[];
   attachedParam: SeriesAttachedParameter<Time> | null = null;
   private _views: ZonesView[];

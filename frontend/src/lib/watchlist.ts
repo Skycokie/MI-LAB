@@ -23,6 +23,9 @@ export const DEFAULT_CFD_WATCHLIST: WatchItem[] = [
   { symbol: "SOFI", label: "SoFi Technologies", addedAt: "default" },
   { symbol: "ADSK.US", label: "Autodesk", addedAt: "default" },
   { symbol: "XP", label: "XP Inc", addedAt: "default" },
+  // Power / industrials (NYSE)
+  { symbol: "GEV", label: "GE Vernova", addedAt: "default" },
+  { symbol: "ETN", label: "Eaton", addedAt: "default" },
 ];
 
 /**

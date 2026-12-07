@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 
 from modules import capital_data, disk_cache, market_data
-from modules.volume_profile import fetch_intraday, is_fx_pair, resolve_symbol
+from modules.volume_profile import fetch_intraday, resolve_symbol
 
 _CACHE_TTL_SEC = 30
 _RO_TZ = ZoneInfo("Europe/Bucharest")
@@ -131,10 +131,7 @@ def compute_smc(
     min_atr_mult = max(0.0, min(float(min_atr_mult), 1.5))
 
     yahoo_symbol, proxy_note = resolve_symbol(symbol)
-    fx = is_fx_pair(symbol)
-    dp = 5 if fx else 2
-
-    cache_key = f"smc:v3:{yahoo_symbol}:{interval}:{bars}:{min_atr_mult:.2f}:{swing_len}"
+    cache_key = f"smc:v4:{yahoo_symbol}:{interval}:{bars}:{min_atr_mult:.2f}:{swing_len}"
     if not force:
         cached = disk_cache.get(cache_key)
         if isinstance(cached, dict):
@@ -143,13 +140,25 @@ def compute_smc(
     period = _INTERVAL_PERIOD[interval]
     data_source = "yahoo"
     feed_symbol = yahoo_symbol
+    # 0) Crypto: live HTX spot candles, the same feed as the quotes. 2000 bars
+    #    cover the warm-up tail and the previous RO day for PDH / PDL.
+    htx_df = market_data.fetch_htx_bars(symbol, interval, 1600)
     # 1) Capital.com CFD (live in EU hours, closest to broker CFD quotes)
     capital_pack = None
-    if capital_data.capital_epic(symbol) and capital_data.capital_configured():
+    if (
+        htx_df is None
+        and capital_data.capital_epic(symbol)
+        and capital_data.capital_configured()
+    ):
         try:
             capital_pack = capital_data.fetch_capital_bars(symbol, interval)
         except Exception:  # noqa: BLE001 - live feed must never break SMC
             capital_pack = None
+    if htx_df is not None:
+        raw_df = htx_df
+        data_source = "htx"
+        feed_symbol = market_data._resolve_htx_symbol(symbol) or symbol
+        proxy_note = "HTX spot live"
     if capital_pack is not None:
         raw_df, capital_meta = capital_pack
         data_source = "capital_cfd"
@@ -157,7 +166,12 @@ def compute_smc(
         proxy_note = str(capital_meta["note"])
     # 2) Alpaca IEX ETF proxy (live during US cash hours)
     alpaca_pack = None
-    if capital_pack is None and market_data.alpaca_index_proxy(symbol) and market_data.alpaca_configured():
+    if (
+        htx_df is None
+        and capital_pack is None
+        and market_data.alpaca_index_proxy(symbol)
+        and market_data.alpaca_configured()
+    ):
         try:
             alpaca_pack = market_data.fetch_alpaca_index_bars(symbol, yahoo_symbol, interval)
         except Exception:  # noqa: BLE001 - live feed must never break SMC
@@ -169,7 +183,7 @@ def compute_smc(
         data_source = "alpaca_iex" if alpaca_meta.get("live_stream") else "alpaca_iex_rest"
         feed_symbol = str(alpaca_meta["proxy_symbol"])
         proxy_note = str(alpaca_meta["note"])
-    elif capital_pack is None:
+    elif capital_pack is None and htx_df is None:
         # 3) Yahoo fallback (delayed)
         raw_df, yahoo_symbol, proxy_note = fetch_intraday(symbol, interval, period)
     df = raw_df[["Open", "High", "Low", "Close", "Volume"]].dropna(
@@ -177,6 +191,8 @@ def compute_smc(
     ).copy()
     if len(df) < 30:
         raise ValueError(f"Not enough intraday bars ({len(df)}) for '{symbol}'.")
+    # Crypto keeps five significant digits; FX 5 and the rest 2 decimals.
+    dp = market_data.price_decimals(symbol, float(df["Close"].iloc[-1]))
 
     ro_idx = _to_ro_index(df)
     df.index = ro_idx

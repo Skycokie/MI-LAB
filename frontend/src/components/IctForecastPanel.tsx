@@ -5,7 +5,6 @@ import {
   AlertTriangle,
   Crosshair,
   Landmark,
-  Newspaper,
   Waves,
 } from "lucide-react";
 import {
@@ -119,7 +118,7 @@ export default function IctForecastPanel({
   kronosForecast,
   refreshKey,
 }: Props) {
-  const { openSymbol } = useLab();
+  useLab();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fetchedFor, setFetchedFor] = useState<string | null>(null);
@@ -397,13 +396,6 @@ export default function IctForecastPanel({
             )}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => openSymbol(symbol, "news")}
-          className="inline-flex items-center gap-1.5 rounded border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-300 transition hover:border-amber-500/60 hover:text-amber-300"
-        >
-          <Newspaper className="h-3.5 w-3.5" /> Verifică știrile / macro
-        </button>
       </div>
 
       {(
@@ -545,8 +537,8 @@ export default function IctForecastPanel({
             </li>
           </ul>
           <p className="mt-2 text-[11px] text-zinc-500">
-            Ipotezele macro de mai sus sunt contextul introdus de tine pentru 2026 — verifică-le în tab-ul Știri
-            și în calendar înainte de orice ordin.
+            Ipotezele macro de mai sus sunt contextul introdus de tine pentru 2026 — verifică-le
+            în calendar înainte de orice ordin.
           </p>
         </div>
       </div>

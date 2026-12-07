@@ -650,13 +650,25 @@ def _load_bars(symbol: str, interval: str, max_bars: int = 1000) -> tuple[pd.Dat
         "data_source": "yahoo",
         "feed_symbol": yahoo_symbol,
     }
+    # Crypto: live HTX spot candles first, so levels match the HTX quotes.
+    # Anything HTX cannot serve falls through to the chain below.
+    htx_df = market_data.fetch_htx_bars(symbol, interval, max_bars)
     capital_pack = None
-    if capital_data.capital_epic(symbol) and capital_data.capital_configured():
+    if (
+        htx_df is None
+        and capital_data.capital_epic(symbol)
+        and capital_data.capital_configured()
+    ):
         try:
             capital_pack = capital_data.fetch_capital_bars(symbol, interval)
         except Exception:  # noqa: BLE001
             capital_pack = None
-    if capital_pack is not None:
+    if htx_df is not None:
+        raw_df = htx_df
+        meta["data_source"] = "htx"
+        meta["feed_symbol"] = market_data._resolve_htx_symbol(symbol) or symbol
+        meta["proxy_note"] = "HTX spot live"
+    elif capital_pack is not None:
         raw_df, capital_meta = capital_pack
         meta["data_source"] = "capital_cfd"
         meta["feed_symbol"] = str(capital_meta["epic"])
@@ -682,29 +694,10 @@ def _load_bars(symbol: str, interval: str, max_bars: int = 1000) -> tuple[pd.Dat
         )) is not None:
             raw_df = eq_df
         else:
-            try:
-                period = _INTERVAL_PERIOD.get(interval, "10d")
-                raw_df, yahoo_symbol, proxy_note = fetch_intraday(symbol, interval, period)
-                meta["yahoo_symbol"] = yahoo_symbol
-                meta["proxy_note"] = proxy_note
-            except ValueError:
-                # Yahoo has no intraday for some crypto (e.g. TRUMP) — use
-                # the same live HTX spot feed as Quotes / Forecast.
-                htx_df = None
-                if market_data.is_crypto_symbol(symbol):
-                    try:
-                        htx_df = market_data._fetch_htx(symbol, interval, max_bars)
-                    except Exception:  # noqa: BLE001
-                        htx_df = None
-                if htx_df is None or len(htx_df) < 40:
-                    raise
-                raw_df = htx_df.rename(columns={
-                    "open": "Open", "high": "High", "low": "Low",
-                    "close": "Close", "volume": "Volume",
-                })
-                meta["data_source"] = "htx"
-                meta["feed_symbol"] = market_data._resolve_htx_symbol(symbol) or symbol
-                meta["proxy_note"] = "HTX spot live (no Yahoo intraday)"
+            period = _INTERVAL_PERIOD.get(interval, "10d")
+            raw_df, yahoo_symbol, proxy_note = fetch_intraday(symbol, interval, period)
+            meta["yahoo_symbol"] = yahoo_symbol
+            meta["proxy_note"] = proxy_note
 
     df = (
         raw_df[["Open", "High", "Low", "Close", "Volume"]]
@@ -732,10 +725,8 @@ def analyze(
     bars = max(120, min(int(bars), 1000))
     swing_len = max(2, min(int(swing_len), 8))
     sym = symbol.upper().strip()
-    fx = is_fx_pair(sym)
-    dp = 5 if fx else 2
 
-    cache_key = f"sweep:v1:{sym}:{interval}:{bars}:{swing_len}"
+    cache_key = f"sweep:v2:{sym}:{interval}:{bars}:{swing_len}"
     if not force:
         cached = disk_cache.get(cache_key)
         if isinstance(cached, dict):
@@ -746,6 +737,7 @@ def analyze(
     highs = df["High"].to_numpy(dtype=float)
     lows = df["Low"].to_numpy(dtype=float)
     closes = df["Close"].to_numpy(dtype=float)
+    dp = market_data.price_decimals(sym, float(closes[-1]))
     atr = _compute_atr(highs, lows, closes)
     ts_list = list(df.index)
     chart_times = [_chart_ts(t) for t in ts_list]

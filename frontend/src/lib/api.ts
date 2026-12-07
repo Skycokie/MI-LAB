@@ -262,6 +262,37 @@ export type QuotesResponse = {
   errors: Array<{ symbol: string; error: string }>;
 };
 
+/** Manual XTB mirror — no broker execution. */
+export type ManualTrade = {
+  id: number;
+  symbol: string;
+  side: "BUY" | "SELL";
+  entry_price: number;
+  entry_at: number;
+  entry_ro: string | null;
+  entry_source: string | null;
+  status: "OPEN" | "CLOSED";
+  exit_price: number | null;
+  exit_at: number | null;
+  exit_ro: string | null;
+  exit_source: string | null;
+  pnl_points: number | null;
+  pnl_pct: number | null;
+  duration_sec: number | null;
+  /** ICT forecast snapshot fixed at entry / re-anchor (opaque JSON). */
+  forecast?: unknown | null;
+  /** Chart-time (RO-shifted unix) for markers — matches SMC candle times. */
+  entry_chart_at?: number | null;
+  exit_chart_at?: number | null;
+};
+
+export type ManualTradesResponse = {
+  count: number;
+  open: ManualTrade[];
+  closed: ManualTrade[];
+  items: ManualTrade[];
+};
+
 export type SearchResult = {
   symbol: string;
   name: string;

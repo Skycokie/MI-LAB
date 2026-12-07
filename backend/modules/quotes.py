@@ -80,6 +80,10 @@ def _dp_for(display: str, price: float, change: float) -> tuple[int, int]:
         return px_dp, px_dp
     px_dp = 4 if price < 50 else 2
     chg_dp = 4 if abs(change) < 1 else 2
+    if market_data.is_crypto_symbol(display):
+        # Four decimals turn sub-cent coins (PEPE) into 0.0.
+        px_dp = max(px_dp, market_data.price_decimals(display, price))
+        chg_dp = max(chg_dp, px_dp)
     return px_dp, chg_dp
 
 

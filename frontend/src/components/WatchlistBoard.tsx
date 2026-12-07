@@ -13,7 +13,6 @@ import {
   Crosshair,
   Grid3x3,
   Layers,
-  Newspaper,
   Plus,
   Sparkles,
   RotateCcw,
@@ -674,11 +673,6 @@ export default function WatchlistBoard({
                           onClick={() => openSymbol(item.symbol, "forecast")}
                         />
                       )}
-                      <OpenBtn
-                        label="News"
-                        icon={Newspaper}
-                        onClick={() => openSymbol(item.symbol, "news")}
-                      />
                     </div>
                   </td>
                   <td className="px-3 py-2.5 text-right">

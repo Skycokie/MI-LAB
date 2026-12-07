@@ -47,6 +47,7 @@ from routers import (
     footprint,
     gex,
     journal,
+    manual_trades,
     news,
     scanner,
     sentiment,
@@ -194,6 +195,7 @@ app.include_router(smc.router)
 app.include_router(sweep.router)
 app.include_router(sentiment.router)
 app.include_router(journal.router)
+app.include_router(manual_trades.router)
 
 @app.get("/")
 def root():
@@ -224,6 +226,8 @@ def root():
             "/api/journal/stats",
             "/api/journal/alerts",
             "/api/research/verdicts",
+            "/api/manual-trades",
+            "/api/manual-trades/open",
         ],
     }
 

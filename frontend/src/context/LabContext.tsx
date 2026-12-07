@@ -18,11 +18,9 @@ export type LabTab =
   | "signals"
   | "scanner"
   | "alerts"
-  | "news"
-  | "basis"
+  | "manual"
   | "smc"
   | "gex"
-  | "cot"
   | "vp"
   | "fp"
   | "forecast"
@@ -34,7 +32,7 @@ export type OpenTarget =
   | "fp"
   | "smc"
   | "forecast"
-  | "news"
+  | "manual"
   | "sentiment";
 
 type LabContextValue = {
@@ -57,11 +55,9 @@ const LAB_TABS: LabTab[] = [
   "signals",
   "scanner",
   "alerts",
-  "news",
-  "basis",
+  "manual",
   "smc",
   "gex",
-  "cot",
   "vp",
   "fp",
   "forecast",

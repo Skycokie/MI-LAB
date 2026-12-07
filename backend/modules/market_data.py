@@ -14,6 +14,7 @@ cannot supply at least two sessions.
 from __future__ import annotations
 
 import logging
+import math
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -316,6 +317,53 @@ def _fetch_htx(display: str, interval: str, lookback: int) -> pd.DataFrame | Non
         return None
     df = pd.DataFrame(rows, index=pd.DatetimeIndex(index))
     return _normalize_ohlcv(df)
+
+
+def fetch_htx_bars(
+    display: str, interval: str, lookback: int, min_bars: int = 40
+) -> pd.DataFrame | None:
+    """
+    Live HTX spot candles with Yahoo-style columns (Open/High/Low/Close/Volume).
+
+    None when the symbol is not crypto, HTX has no such pair, or fewer than
+    `min_bars` candles came back — callers then fall back to another feed.
+    """
+    if not is_crypto_symbol(display):
+        return None
+    try:
+        df = _fetch_htx(display, interval, lookback)
+    except Exception:  # noqa: BLE001 - a live feed must never break analysis
+        return None
+    if df is None or len(df) < min_bars:
+        return None
+    return df.rename(
+        columns={
+            "open": "Open",
+            "high": "High",
+            "low": "Low",
+            "close": "Close",
+            "volume": "Volume",
+        }
+    )
+
+
+def price_decimals(display: str, price: float) -> int:
+    """
+    Decimals to keep when rounding price levels for `display`.
+
+    FX keeps 5 and everything else 2, as before. Crypto keeps five significant
+    digits (never fewer than 2 decimals), because two decimals collapse entry,
+    stop and target into one number on coins priced under 1 USD.
+    """
+    # is_fx_pair only: _FOREX_ALIASES also lists indices (GER40), which keep 2.
+    if is_fx_pair(display):
+        return 5
+    if not is_crypto_symbol(display):
+        return 2
+    p = abs(float(price))
+    if not math.isfinite(p) or p <= 0:
+        return 2
+    return max(2, min(12, 4 - math.floor(math.log10(p))))
 
 
 def _fetch_alpaca(

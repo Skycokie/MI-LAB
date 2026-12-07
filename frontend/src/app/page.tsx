@@ -11,31 +11,27 @@ import {
   CircleDollarSign,
   Crosshair,
   FlaskConical,
-  Landmark,
   Layers,
-  Newspaper,
   RefreshCw,
-  Scale,
   Grid3x3,
   Radar,
   Radio,
   Sparkles,
   Users,
+  NotebookPen,
 } from "lucide-react";
 import GexChart from "@/components/GexChart";
-import CotTracker, { COT_CURRENCIES } from "@/components/CotTracker";
 import VolumeProfileChart from "@/components/VolumeProfileChart";
 import FootprintAlphaChart from "@/components/FootprintAlphaChart";
 import WatchlistBoard from "@/components/WatchlistBoard";
 import SignalsBoard from "@/components/SignalsBoard";
 import ScannerBoard from "@/components/ScannerBoard";
 import AlertsBoard from "@/components/AlertsBoard";
-import NewsBoard from "@/components/NewsBoard";
-import BasisBoard from "@/components/BasisBoard";
 import SmcBoard from "@/components/SmcBoard";
 import ForecastBoard from "@/components/ForecastBoard";
 import SentimentBoard from "@/components/SentimentBoard";
 import ResearchBoard from "@/components/ResearchBoard";
+import ManualTradesBoard from "@/components/ManualTradesBoard";
 import { DEFAULT_CFD_WATCHLIST } from "@/lib/watchlist";
 import { LabProvider, useLab, type LabTab } from "@/context/LabContext";
 
@@ -84,28 +80,16 @@ const TABS: { id: LabTab; label: string; hint: string; icon: typeof Activity }[]
       icon: Bell,
     },
     {
-      id: "news",
-      label: "Știri",
-      hint: "Headlines per ticker · Financial Datasets · fallback Alpaca",
-      icon: Newspaper,
-    },
-    {
-      id: "basis",
-      label: "Calibrare XTB",
-      hint: "Offset futures/spot → preț XTB · se aplică pe VP, VWAP, FP, cotații",
-      icon: Scale,
+      id: "manual",
+      label: "Manual XTB",
+      hint: "Registru vizual BUY / SELL / CLOSE · fără execuție la broker · o poziție deschisă per simbol",
+      icon: NotebookPen,
     },
     {
       id: "gex",
       label: "US Equities & ETFs - GEX",
       hint: "Gamma Exposure · Stocks & ETFs",
       icon: BarChart3,
-    },
-    {
-      id: "cot",
-      label: "Forex - Institutional COT",
-      hint: "Smart Money vs Retail",
-      icon: Landmark,
     },
     {
       id: "vp",
@@ -204,10 +188,8 @@ function LabShell() {
     setActiveSymbol,
     tab,
     setTab,
-    refreshKey,
     bumpRefresh,
   } = useLab();
-  const [cotCurrency, setCotCurrency] = useState<string>("EUR");
   /** Local draft while typing; null means show activeSymbol from context. */
   const [draft, setDraft] = useState<string | null>(null);
   const [lastRefresh, setLastRefresh] = useState<string | null>(null);
@@ -219,9 +201,9 @@ function LabShell() {
     tab === "smc" ||
     tab === "fp" ||
     tab === "forecast" ||
-    tab === "news";
+    tab === "manual";
   const showFlowPresets =
-    tab === "vp" || tab === "smc" || tab === "fp" || tab === "forecast";
+    tab === "vp" || tab === "smc" || tab === "fp" || tab === "forecast" || tab === "manual";
   const inputValue = draft ?? (showTickerBar ? activeSymbol : "");
 
   const active = useMemo(() => TABS.find((t) => t.id === tab)!, [tab]);
@@ -264,24 +246,7 @@ function LabShell() {
           </div>
 
           <div className="flex flex-1 flex-wrap items-center gap-2">
-            {tab === "cot" ? (
-              <>
-                <label className="text-[11px] uppercase tracking-wider text-zinc-500">
-                  Currency
-                </label>
-                <select
-                  value={cotCurrency}
-                  onChange={(e) => setCotCurrency(e.target.value)}
-                  className="rounded border border-zinc-700 bg-black px-3 py-1.5 font-mono text-sm text-amber-400 outline-none focus:border-amber-500"
-                >
-                  {COT_CURRENCIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </>
-            ) : showTickerBar ? (
+            {showTickerBar ? (
               <form onSubmit={onSubmit} className="flex items-center gap-2">
                 <label className="text-[11px] uppercase tracking-wider text-zinc-500">
                   Ticker
@@ -385,16 +350,6 @@ function LabShell() {
                   ))}
                 </>
               )}
-              {tab === "cot" &&
-                COT_CURRENCIES.map((c) => (
-                  <Preset
-                    key={c}
-                    active={cotCurrency === c}
-                    onClick={() => setCotCurrency(c)}
-                  >
-                    {c}
-                  </Preset>
-                ))}
             </div>
           </div>
 
@@ -492,15 +447,9 @@ function LabShell() {
           </section>
         )}
 
-        {tab === "news" && (
+        {tab === "manual" && (
           <section className="rounded-lg border border-zinc-800 bg-zinc-950 p-4 sm:p-5">
-            <NewsBoard />
-          </section>
-        )}
-
-        {tab === "basis" && (
-          <section className="rounded-lg border border-zinc-800 bg-zinc-950 p-4 sm:p-5">
-            <BasisBoard />
+            <ManualTradesBoard />
           </section>
         )}
 
@@ -508,14 +457,6 @@ function LabShell() {
           <section className="rounded-lg border border-zinc-800 bg-zinc-950 p-4 sm:p-5">
             <GexChart />
           </section>
-        )}
-
-        {tab === "cot" && (
-          <CotTracker
-            currency={cotCurrency}
-            onCurrencyChange={setCotCurrency}
-            refreshKey={refreshKey}
-          />
         )}
 
         {tab === "vp" && (
