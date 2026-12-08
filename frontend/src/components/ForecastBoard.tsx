@@ -17,6 +17,7 @@ import {
 } from "@/lib/api";
 import { useLab } from "@/context/LabContext";
 import { useLiveSync } from "@/lib/useLiveSync";
+import ChartFrame from "@/components/ChartFrame";
 import LiveSyncBadge from "@/components/LiveSyncBadge";
 import IctForecastPanel from "@/components/IctForecastPanel";
 import SweepReclaimPanel from "@/components/SweepReclaimPanel";
@@ -24,7 +25,7 @@ import TokenNoveltyChart from "@/components/TokenNoveltyChart";
 import TimeframeToggle from "@/components/TimeframeToggle";
 import { priceDecimals, priceMinMove } from "@/lib/format";
 
-const INTERVALS = ["5m", "15m"] as const;
+const INTERVALS = ["1m", "5m", "15m"] as const;
 const PRED_LENS = ["12", "24", "48"] as const;
 
 export default function ForecastBoard() {
@@ -422,11 +423,13 @@ function ForecastChart({
   }, [history, forecast, forecastConditioned, symbol]);
 
   return (
-    <div
-      ref={containerRef}
-      className="h-[440px] w-full overflow-hidden rounded border border-zinc-800"
-      role="img"
-      aria-label={`Kronos forecast chart for ${symbol}`}
-    />
+    <ChartFrame heightClass="h-[440px]" label={`Kronos ${symbol}`}>
+      <div
+        ref={containerRef}
+        className="h-full w-full overflow-hidden rounded border border-zinc-800"
+        role="img"
+        aria-label={`Kronos forecast chart for ${symbol}`}
+      />
+    </ChartFrame>
   );
 }

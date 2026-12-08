@@ -13,6 +13,7 @@ import {
   YAxis,
 } from "recharts";
 import { fetchJson, withRefresh, type CotResponse } from "@/lib/api";
+import ChartFrame from "@/components/ChartFrame";
 import CotForexCard, { fmtNet } from "@/components/CotForexCard";
 
 export const COT_CURRENCIES = ["EUR", "GBP", "JPY", "CAD", "AUD"] as const;
@@ -98,7 +99,8 @@ export default function CotTracker({
               </div>
             </div>
 
-            <div className="h-[320px] w-full">
+            <ChartFrame heightClass="h-[320px]" label={`COT ${currency}`}>
+              <div className="h-full w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
                   data={data.history}
@@ -148,7 +150,8 @@ export default function CotTracker({
                   />
                 </BarChart>
               </ResponsiveContainer>
-            </div>
+              </div>
+            </ChartFrame>
             <p className="mt-2 text-[11px] text-zinc-600">
               Net positions = long - short. Source: {data.source}.
             </p>

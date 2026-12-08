@@ -23,6 +23,7 @@ import {
   type ForecastSnapshot,
   type ScenarioId,
 } from "@/lib/positionScenarios";
+import ChartFrame from "@/components/ChartFrame";
 import { ZonesPrimitive, type ZoneBox } from "@/components/IctForecastChart";
 
 type Props = {
@@ -476,9 +477,11 @@ export default function ManualTradeChart({
   ]);
 
   return (
-    <div
-      ref={containerRef}
-      className="h-[420px] w-full rounded border border-zinc-800 bg-zinc-950"
-    />
+    <ChartFrame heightClass="h-[420px]" label="Manual XTB chart">
+      <div
+        ref={containerRef}
+        className="h-full w-full rounded border border-zinc-800 bg-zinc-950"
+      />
+    </ChartFrame>
   );
 }

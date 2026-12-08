@@ -27,6 +27,7 @@ import {
   type AbsorptionSignal,
   type VolumeProfileResponse,
 } from "@/lib/api";
+import ChartFrame from "@/components/ChartFrame";
 import { useLab } from "@/context/LabContext";
 import { useLiveSync } from "@/lib/useLiveSync";
 import LiveSyncBadge from "@/components/LiveSyncBadge";
@@ -459,10 +460,12 @@ function PriceLevelsChart({
   }, [data, absorptions]);
 
   return (
-    <div
-      ref={containerRef}
-      className="h-[440px] w-full overflow-hidden rounded border border-zinc-800"
-    />
+    <ChartFrame heightClass="h-[440px]" label={`Volume Profile ${data.symbol}`}>
+      <div
+        ref={containerRef}
+        className="h-full w-full overflow-hidden rounded border border-zinc-800"
+      />
+    </ChartFrame>
   );
 }
 
@@ -484,7 +487,8 @@ function Histogram({ data }: { data: VolumeProfileResponse }) {
     )?.priceLabel;
 
   return (
-    <div className="h-[440px] rounded border border-zinc-800 bg-zinc-950 p-2">
+    <ChartFrame heightClass="h-[440px]" label={`VP histogram ${data.symbol}`}>
+      <div className="h-full rounded border border-zinc-800 bg-zinc-950 p-2">
       <ResponsiveContainer width="100%" height="100%">
         <BarChart
           data={rows}
@@ -524,7 +528,8 @@ function Histogram({ data }: { data: VolumeProfileResponse }) {
           </Bar>
         </BarChart>
       </ResponsiveContainer>
-    </div>
+      </div>
+    </ChartFrame>
   );
 }
 

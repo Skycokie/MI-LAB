@@ -22,11 +22,13 @@ import {
   type SentimentItem,
   type SentimentResponse,
   type SmcFvg,
+  type SmcIfvg,
   type SmcLiquidityLevel,
   type SmcOrderBlock,
   type SmcResponse,
 } from "@/lib/api";
 import { useLab } from "@/context/LabContext";
+import ChartFrame from "@/components/ChartFrame";
 import TimeframeToggle from "@/components/TimeframeToggle";
 import { fmtPriceFor, isFxSymbol, priceDecimals, priceMinMove } from "@/lib/format";
 
@@ -199,6 +201,7 @@ export default function SmcBoard({
   const [atrMult, setAtrMult] = useState<string>("0.15");
   const [showOpenFvg, setShowOpenFvg] = useState(true);
   const [showMitigatedFvg, setShowMitigatedFvg] = useState(false);
+  const [showIfvg, setShowIfvg] = useState(true);
   const [showOb, setShowOb] = useState(true);
   const [showStructure, setShowStructure] = useState(true);
   const [showLiquidity, setShowLiquidity] = useState(true);
@@ -315,7 +318,7 @@ export default function SmcBoard({
         <p className="text-xs text-zinc-500">
           {data
             ? `${data.data_source === "capital_cfd" ? `● LIVE Capital CFD (${data.feed_symbol ?? ""})` : data.data_source === "htx" ? `● LIVE HTX spot (${data.feed_symbol ?? ""})` : data.data_source === "alpaca_iex" ? `● LIVE Alpaca IEX (${data.feed_symbol ?? ""} → ${data.yahoo_symbol})` : data.data_source === "alpaca_iex_rest" ? `Alpaca IEX REST (${data.feed_symbol ?? ""} → ${data.yahoo_symbol}) · WebSocket în încălzire` : data.yahoo_symbol} · ${data.interval} · ore RO (Europe/Bucharest)${data.last_bar_time_ro ? ` · ultima bară ${data.last_bar_time_ro}` : ""} · ATR(14) = ${fmt(data.atr, data.symbol)}${data.basis_offset ? ` · XTB offset ${data.basis_offset > 0 ? "+" : ""}${data.basis_offset}` : ""}`
-            : `FVG (BISI/SIBI + 50% CE) · Order Blocks · BOS/CHoCH · BSL/SSL · OTE`}
+            : `FVG / iFVG · OB / Breaker · BOS / CHoCH / MSS / CISD · BSL/SSL · OTE`}
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -429,16 +432,22 @@ export default function SmcBoard({
           label={`FVG Active (${activeFvgs.length})`}
         />
         <TogglePill
+          active={showIfvg}
+          onClick={() => setShowIfvg((v) => !v)}
+          dotColor="bg-fuchsia-400"
+          label={`iFVG (${sum.ifvg_count ?? data.ifvgs?.length ?? 0})`}
+        />
+        <TogglePill
           active={showOb}
           onClick={() => setShowOb((v) => !v)}
           dotColor="bg-sky-400"
-          label={`Order Blocks (${data.order_blocks.length})`}
+          label={`OB / BB (${data.order_blocks.length})`}
         />
         <TogglePill
           active={showStructure}
           onClick={() => setShowStructure((v) => !v)}
           dotColor="bg-amber-400"
-          label={`BOS / CHoCH & Sweeps (${data.structure_events.length + data.sweeps.length})`}
+          label={`BOS / MSS / CISD & Sweeps (${data.structure_events.length + data.sweeps.length})`}
         />
         <TogglePill
           active={showLiquidity}
@@ -497,6 +506,7 @@ export default function SmcBoard({
         data={data}
         showOpenFvg={showOpenFvg}
         showMitigatedFvg={showMitigatedFvg}
+        showIfvg={showIfvg}
         showOb={showOb}
         showStructure={showStructure}
         showLiquidity={showLiquidity}
@@ -508,15 +518,20 @@ export default function SmcBoard({
       />
 
       <p className="text-xs text-zinc-500">
-        <strong className="text-emerald-400">BISI (verde)</strong> = Bullish FVG (dezechilibru de cumpărare, suport pe retest) ·{" "}
-        <strong className="text-red-400">SIBI (roșu)</strong> = Bearish FVG (dezechilibru de vânzare, rezistență pe retest) ·{" "}
-        linia punctată din interiorul FVG = <strong>CE (50% Consequent Encroachment)</strong>.{" "}
-        <strong className="text-sky-400">OB+</strong> / <strong className="text-amber-400">OB-</strong> = Order Blocks instituționale.
+        <strong className="text-emerald-400">BISI</strong> / <strong className="text-red-400">SIBI</strong> = FVG ·{" "}
+        <strong className="text-fuchsia-400">iFVG</strong> = FVG spart de close (rol inversat) ·{" "}
+        <strong className="text-sky-400">OB</strong> / <strong className="text-violet-400">BB</strong> = Order / Breaker Block ·{" "}
+        <strong className="text-amber-300">MSS</strong> = CHoCH agresiv (sweep + FVG) ·{" "}
+        <strong className="text-cyan-300">CISD</strong> = schimbare rapidă de delivery după sweep ·{" "}
+        linia punctată în FVG = <strong>CE 50%</strong>.
       </p>
 
       {/* Tables: Active FVGs + Order Blocks & Liquidity */}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-        <FvgTable fvgs={activeFvgs} symbol={data.symbol} currentPrice={data.current_price} />
+        <div className="space-y-4">
+          <FvgTable fvgs={activeFvgs} symbol={data.symbol} currentPrice={data.current_price} />
+          <IfvgTable ifvgs={data.ifvgs ?? []} symbol={data.symbol} />
+        </div>
         <div className="space-y-4">
           <OrderBlockTable blocks={data.order_blocks} symbol={data.symbol} />
           <LiquidityTable
@@ -583,6 +598,7 @@ function SmcPriceChart({
   data,
   showOpenFvg,
   showMitigatedFvg,
+  showIfvg,
   showOb,
   showStructure,
   showLiquidity,
@@ -596,6 +612,7 @@ function SmcPriceChart({
   data: SmcResponse;
   showOpenFvg: boolean;
   showMitigatedFvg: boolean;
+  showIfvg: boolean;
   showOb: boolean;
   showStructure: boolean;
   showLiquidity: boolean;
@@ -729,9 +746,32 @@ function SmcPriceChart({
       });
     }
 
+    if (showIfvg) {
+      for (const zone of data.ifvgs ?? []) {
+        const bullUse = zone.type === "BULLISH";
+        boxes.push({
+          id: zone.id,
+          startTime: zone.time as UTCTimestamp,
+          endTime: zone.end_time as UTCTimestamp,
+          extendRight: true,
+          top: zone.top,
+          bottom: zone.bottom,
+          ce: zone.ce,
+          fillColor: bullUse
+            ? "rgba(217, 70, 239, 0.14)"
+            : "rgba(192, 38, 211, 0.14)",
+          borderColor: "rgba(232, 121, 249, 0.85)",
+          borderDash: [4, 3],
+          ceColor: "rgba(240, 171, 252, 0.7)",
+          label: `iFVG ${zone.source_label}→${bullUse ? "sup" : "res"} ${fmt(zone.ce, data.symbol)}`,
+        });
+      }
+    }
+
     if (showOb) {
       for (const ob of data.order_blocks) {
         const bull = ob.type === "BULLISH";
+        const isBb = ob.kind === "BREAKER";
         boxes.push({
           id: ob.id,
           startTime: ob.time as UTCTimestamp,
@@ -740,10 +780,31 @@ function SmcPriceChart({
           top: ob.top,
           bottom: ob.bottom,
           ce: ob.ce,
-          fillColor: bull ? "rgba(14, 165, 233, 0.14)" : "rgba(245, 158, 11, 0.14)",
-          borderColor: bull ? "rgba(56, 189, 248, 0.65)" : "rgba(251, 191, 36, 0.65)",
-          ceColor: bull ? "rgba(56, 189, 248, 0.45)" : "rgba(251, 191, 36, 0.45)",
-          label: bull ? `OB+ ${fmt(ob.ce, data.symbol)}` : `OB- ${fmt(ob.ce, data.symbol)}`,
+          fillColor: isBb
+            ? bull
+              ? "rgba(139, 92, 246, 0.16)"
+              : "rgba(124, 58, 237, 0.16)"
+            : bull
+              ? "rgba(14, 165, 233, 0.14)"
+              : "rgba(245, 158, 11, 0.14)",
+          borderColor: isBb
+            ? "rgba(167, 139, 250, 0.85)"
+            : bull
+              ? "rgba(56, 189, 248, 0.65)"
+              : "rgba(251, 191, 36, 0.65)",
+          borderDash: isBb ? [5, 3] : undefined,
+          ceColor: isBb
+            ? "rgba(196, 181, 253, 0.55)"
+            : bull
+              ? "rgba(56, 189, 248, 0.45)"
+              : "rgba(251, 191, 36, 0.45)",
+          label: isBb
+            ? bull
+              ? `BB+ ${fmt(ob.ce, data.symbol)}`
+              : `BB- ${fmt(ob.ce, data.symbol)}`
+            : bull
+              ? `OB+ ${fmt(ob.ce, data.symbol)}`
+              : `OB- ${fmt(ob.ce, data.symbol)}`,
         });
       }
     }
@@ -888,13 +949,30 @@ function SmcPriceChart({
         .filter((ev) => candleTimes.has(ev.time))
         .map((ev) => {
           const bull = ev.direction === "BULLISH";
+          const isMss = ev.type.startsWith("MSS") || ev.mss === true;
+          const isCisd = ev.type.startsWith("CISD");
           const isChoch = ev.type.startsWith("CHOCH");
+          let text: string;
+          let color: string;
+          if (isCisd) {
+            text = bull ? "CISD↑" : "CISD↓";
+            color = "#67e8f9";
+          } else if (isMss) {
+            text = bull ? "MSS↑" : "MSS↓";
+            color = "#fcd34d";
+          } else if (isChoch) {
+            text = bull ? "CHoCH↑" : "CHoCH↓";
+            color = "#fbbf24";
+          } else {
+            text = bull ? "BOS↑" : "BOS↓";
+            color = bull ? "#22c55e" : "#ef4444";
+          }
           return {
             time: ev.time as UTCTimestamp,
             position: bull ? ("belowBar" as const) : ("aboveBar" as const),
-            color: isChoch ? "#fbbf24" : bull ? "#22c55e" : "#ef4444",
+            color,
             shape: bull ? ("arrowUp" as const) : ("arrowDown" as const),
-            text: isChoch ? (bull ? "CHoCH↑" : "CHoCH↓") : bull ? "BOS↑" : "BOS↓",
+            text,
           };
         });
 
@@ -982,6 +1060,7 @@ function SmcPriceChart({
     data,
     showOpenFvg,
     showMitigatedFvg,
+    showIfvg,
     showOb,
     showStructure,
     showLiquidity,
@@ -992,10 +1071,12 @@ function SmcPriceChart({
 
   return (
     <div className="space-y-2">
-      <div
-        ref={containerRef}
-        className="h-[480px] w-full overflow-hidden rounded border border-zinc-800"
-      />
+      <ChartFrame heightClass="h-[480px]" label={`SMC ${data.symbol} ${data.interval}`}>
+        <div
+          ref={containerRef}
+          className="h-full w-full overflow-hidden rounded border border-zinc-800"
+        />
+      </ChartFrame>
       {showForecast &&
         (plan && fcCheck === "pending" ? (
           <p className="text-[11px] text-zinc-500">
@@ -1155,6 +1236,57 @@ function FvgTable({
   );
 }
 
+function IfvgTable({ ifvgs, symbol }: { ifvgs: SmcIfvg[]; symbol: string }) {
+  return (
+    <div className="rounded border border-zinc-800 bg-black/50 p-3">
+      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-300">
+        iFVG (Inversion — rol inversat)
+      </h3>
+      {ifvgs.length === 0 ? (
+        <p className="py-3 text-xs text-zinc-500">
+          Niciun FVG spart de close (inversion) pe fereastra curentă.
+        </p>
+      ) : (
+        <table className="min-w-full text-left text-xs">
+          <thead className="text-[10px] uppercase tracking-wider text-zinc-500">
+            <tr className="border-b border-zinc-800">
+              <th className="px-2 py-1">Origine</th>
+              <th className="px-2 py-1">Folosire</th>
+              <th className="px-2 py-1">Zonă</th>
+              <th className="px-2 py-1">CE</th>
+              <th className="px-2 py-1">Ora RO</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-zinc-900 font-mono">
+            {ifvgs.map((z) => {
+              const bullUse = z.type === "BULLISH";
+              return (
+                <tr key={z.id}>
+                  <td className="px-2 py-1.5 font-sans text-[10px] text-zinc-400">
+                    {z.source_label}
+                  </td>
+                  <td className="px-2 py-1.5 font-sans">
+                    <span className="rounded bg-fuchsia-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-fuchsia-300">
+                      {bullUse ? "suport" : "rezistență"}
+                    </span>
+                  </td>
+                  <td className="px-2 py-1.5 text-zinc-200">
+                    {fmt(z.bottom, symbol)} – {fmt(z.top, symbol)}
+                  </td>
+                  <td className="px-2 py-1.5 text-zinc-300">{fmt(z.ce, symbol)}</td>
+                  <td className="px-2 py-1.5 text-[11px] text-zinc-500">
+                    {(z.mitigated_ro_time || z.ro_time).slice(5)}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
 function OrderBlockTable({
   blocks,
   symbol,
@@ -1165,10 +1297,10 @@ function OrderBlockTable({
   return (
     <div className="rounded border border-zinc-800 bg-black/50 p-3">
       <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-300">
-        Order Blocks Instituționale Active (OB)
+        Order Blocks & Breakers (OB / BB)
       </h3>
       {blocks.length === 0 ? (
-        <p className="py-3 text-xs text-zinc-500">Niciun Order Block activ neinvalidat.</p>
+        <p className="py-3 text-xs text-zinc-500">Niciun OB / Breaker activ.</p>
       ) : (
         <table className="min-w-full text-left text-xs">
           <thead className="text-[10px] uppercase tracking-wider text-zinc-500">
@@ -1183,17 +1315,26 @@ function OrderBlockTable({
           <tbody className="divide-y divide-zinc-900 font-mono">
             {blocks.map((b) => {
               const bull = b.type === "BULLISH";
+              const isBb = b.kind === "BREAKER";
               return (
                 <tr key={b.id}>
                   <td className="px-2 py-1.5 font-sans">
                     <span
                       className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                        bull
-                          ? "bg-sky-500/15 text-sky-300"
-                          : "bg-amber-500/15 text-amber-300"
+                        isBb
+                          ? "bg-violet-500/15 text-violet-300"
+                          : bull
+                            ? "bg-sky-500/15 text-sky-300"
+                            : "bg-amber-500/15 text-amber-300"
                       }`}
                     >
-                      {bull ? "Bull OB+" : "Bear OB-"}
+                      {isBb
+                        ? bull
+                          ? "Bull BB+"
+                          : "Bear BB-"
+                        : bull
+                          ? "Bull OB+"
+                          : "Bear OB-"}
                     </span>
                   </td>
                   <td className="px-2 py-1.5 text-zinc-200">
@@ -1201,7 +1342,7 @@ function OrderBlockTable({
                   </td>
                   <td className="px-2 py-1.5 text-zinc-300">{fmt(b.ce, symbol)}</td>
                   <td className="px-2 py-1.5 font-sans text-[11px] text-zinc-400">
-                    {b.status}
+                    {isBb ? "BREAKER" : b.status}
                   </td>
                   <td className="px-2 py-1.5 text-[11px] text-zinc-500">
                     {b.ro_time.slice(5)}

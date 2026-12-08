@@ -17,6 +17,7 @@ import {
   type TokenSeriesResponse,
 } from "@/lib/api";
 import { useLiveSync } from "@/lib/useLiveSync";
+import ChartFrame from "@/components/ChartFrame";
 import LiveSyncBadge from "@/components/LiveSyncBadge";
 
 /**
@@ -254,11 +255,13 @@ function NoveltyChart({
   }, [bars, markers]);
 
   return (
-    <div
-      ref={ref}
-      className="h-[220px] w-full overflow-hidden rounded border border-zinc-800"
-      role="img"
-      aria-label="Kronos token novelty chart"
-    />
+    <ChartFrame heightClass="h-[220px]" label="Token novelty">
+      <div
+        ref={ref}
+        className="h-full w-full overflow-hidden rounded border border-zinc-800"
+        role="img"
+        aria-label="Kronos token novelty chart"
+      />
+    </ChartFrame>
   );
 }

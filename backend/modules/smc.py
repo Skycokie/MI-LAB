@@ -131,7 +131,7 @@ def compute_smc(
     min_atr_mult = max(0.0, min(float(min_atr_mult), 1.5))
 
     yahoo_symbol, proxy_note = resolve_symbol(symbol)
-    cache_key = f"smc:v4:{yahoo_symbol}:{interval}:{bars}:{min_atr_mult:.2f}:{swing_len}"
+    cache_key = f"smc:v5:{yahoo_symbol}:{interval}:{bars}:{min_atr_mult:.2f}:{swing_len}"
     if not force:
         cached = disk_cache.get(cache_key)
         if isinstance(cached, dict):
@@ -368,12 +368,23 @@ def compute_smc(
 
     structure_events: list[dict[str, Any]] = []
     sweeps: list[dict[str, Any]] = []
+    cisd_events: list[dict[str, Any]] = []
+    cisd_watches: list[dict[str, Any]] = []
     sh_ptr = 0
     sl_ptr = 0
     active_sh: dict[str, Any] | None = None
     active_sl: dict[str, Any] | None = None
     trend: str | None = None
     bos_impulse_bars: list[tuple[int, str]] = []
+
+    def _nearby_disp_fvg(bar: int, direction: str, window: int = 5) -> bool:
+        for imp_i, d in fvg_impulse_indices.items():
+            if d != direction or abs(imp_i - bar) > window:
+                continue
+            atr_i = float(atr_arr[imp_i])
+            if atr_i > 0 and abs(closes[imp_i] - opens[imp_i]) >= 1.1 * atr_i:
+                return True
+        return False
 
     for b in range(L * 2, n):
         # Register swings whose right-side confirmation completed at bar `b` (pivot at `b - L`).
@@ -387,7 +398,16 @@ def compute_smc(
         if active_sh and not active_sh["broken"]:
             lvl = active_sh["price"]
             if closes[b] > lvl:
-                ev_type = "CHOCH_BULL" if trend == "BEARISH" else "BOS_BULL"
+                is_choch = trend == "BEARISH"
+                is_mss = is_choch and bool(active_sh.get("swept")) and _nearby_disp_fvg(
+                    b, "BULLISH"
+                )
+                if is_mss:
+                    ev_type = "MSS_BULL"
+                elif is_choch:
+                    ev_type = "CHOCH_BULL"
+                else:
+                    ev_type = "BOS_BULL"
                 trend = "BULLISH"
                 active_sh["broken"] = True
                 bos_impulse_bars.append((b, "BULLISH"))
@@ -400,10 +420,19 @@ def compute_smc(
                             "swing_time": chart_times[active_sh["idx"]],
                             "ro_time": ro_labels[b],
                             "price": round(lvl, dp),
+                            "mss": is_mss,
                         }
                     )
             elif highs[b] > lvl and closes[b] < lvl and not active_sh["swept"]:
                 active_sh["swept"] = True
+                cisd_watches.append(
+                    {
+                        "side": "BEAR",
+                        "from": b,
+                        "ref": float(opens[b]),
+                        "swing_idx": int(active_sh["idx"]),
+                    }
+                )
                 if b >= vis_start:
                     sweeps.append(
                         {
@@ -419,7 +448,16 @@ def compute_smc(
         if active_sl and not active_sl["broken"]:
             lvl = active_sl["price"]
             if closes[b] < lvl:
-                ev_type = "CHOCH_BEAR" if trend == "BULLISH" else "BOS_BEAR"
+                is_choch = trend == "BULLISH"
+                is_mss = is_choch and bool(active_sl.get("swept")) and _nearby_disp_fvg(
+                    b, "BEARISH"
+                )
+                if is_mss:
+                    ev_type = "MSS_BEAR"
+                elif is_choch:
+                    ev_type = "CHOCH_BEAR"
+                else:
+                    ev_type = "BOS_BEAR"
                 trend = "BEARISH"
                 active_sl["broken"] = True
                 bos_impulse_bars.append((b, "BEARISH"))
@@ -432,10 +470,19 @@ def compute_smc(
                             "swing_time": chart_times[active_sl["idx"]],
                             "ro_time": ro_labels[b],
                             "price": round(lvl, dp),
+                            "mss": is_mss,
                         }
                     )
             elif lows[b] < lvl and closes[b] > lvl and not active_sl["swept"]:
                 active_sl["swept"] = True
+                cisd_watches.append(
+                    {
+                        "side": "BULL",
+                        "from": b,
+                        "ref": float(opens[b]),
+                        "swing_idx": int(active_sl["idx"]),
+                    }
+                )
                 if b >= vis_start:
                     sweeps.append(
                         {
@@ -447,6 +494,35 @@ def compute_smc(
                             "wick": round(float(lows[b]), dp),
                         }
                     )
+
+    # CISD: first decisive close through the sweep candle's open after a liquidity grab.
+    seen_cisd_bars: set[int] = set()
+    for watch in cisd_watches:
+        start = int(watch["from"]) + 1
+        end = min(int(watch["from"]) + 9, n)
+        for j in range(start, end):
+            hit = (
+                closes[j] > watch["ref"]
+                if watch["side"] == "BULL"
+                else closes[j] < watch["ref"]
+            )
+            if not hit or j in seen_cisd_bars:
+                continue
+            seen_cisd_bars.add(j)
+            if j >= vis_start:
+                direction = "BULLISH" if watch["side"] == "BULL" else "BEARISH"
+                cisd_events.append(
+                    {
+                        "type": "CISD_BULL" if direction == "BULLISH" else "CISD_BEAR",
+                        "direction": direction,
+                        "time": chart_times[j],
+                        "swing_time": chart_times[int(watch["swing_idx"])],
+                        "ro_time": ro_labels[j],
+                        "price": round(float(closes[j]), dp),
+                        "mss": False,
+                    }
+                )
+            break
 
     # ── 3. Institutional Order Blocks (OB) ──────────────────────────────────
     # Triggered by displacement FVGs or BOS/CHoCH impulses; pick last opposite candle within 6 bars prior.
@@ -460,6 +536,7 @@ def compute_smc(
 
     seen_ob_bars: set[tuple[int, str]] = set()
     order_blocks: list[dict[str, Any]] = []
+    breaker_blocks: list[dict[str, Any]] = []
 
     for imp_idx, direction in sorted(ob_candidates.keys()):
         ob_idx: int | None = None
@@ -505,10 +582,13 @@ def compute_smc(
             order_blocks.append(
                 {
                     "id": f"OB-{direction[:4]}-{chart_times[ob_idx]}",
+                    "kind": "ORDER_BLOCK",
                     "type": direction,
+                    "origin_type": direction,
                     "time": chart_times[ob_idx],
                     "end_time": last_chart_time,
                     "ro_time": ro_labels[ob_idx],
+                    "break_ro_time": None,
                     "top": round(top, dp),
                     "bottom": round(bottom, dp),
                     "ce": round(ce, dp),
@@ -517,11 +597,28 @@ def compute_smc(
                 }
             )
         elif mitigated_idx is not None:
-            # Keep mitigated OBs out of active list to prevent chart clutter.
-            pass
+            # Broken OB → Breaker Block with flipped role (support↔resistance).
+            flip = "BEARISH" if direction == "BULLISH" else "BULLISH"
+            breaker_blocks.append(
+                {
+                    "id": f"BB-{flip[:4]}-{chart_times[ob_idx]}",
+                    "kind": "BREAKER",
+                    "type": flip,
+                    "origin_type": direction,
+                    "time": chart_times[ob_idx],
+                    "end_time": last_chart_time,
+                    "ro_time": ro_labels[ob_idx],
+                    "break_ro_time": ro_labels[mitigated_idx],
+                    "top": round(top, dp),
+                    "bottom": round(bottom, dp),
+                    "ce": round(ce, dp),
+                    "size": round(top - bottom, dp),
+                    "status": "OPEN",
+                }
+            )
 
-    # Keep the 6 most recent active OBs.
-    order_blocks = order_blocks[-6:]
+    # Keep the 6 most recent active OBs + last 4 breakers.
+    order_blocks = order_blocks[-6:] + breaker_blocks[-4:]
 
     # ── 4. Resting Liquidity Pools (BSL / SSL + EQH / EQL + PDH / PDL) ──────
     tol = 0.2 * float(atr_arr[-1])
@@ -668,6 +765,46 @@ def compute_smc(
         key=lambda f: max(0.0, current_price - f["top"]),
     )
 
+    # iFVG: mitigated FVG with close through far edge → role flip (support↔resistance).
+    ifvgs: list[dict[str, Any]] = []
+    for f in fvgs:
+        if f["status"] != "MITIGATED" or not f.get("inverted"):
+            continue
+        use_type = "BEARISH" if f["type"] == "BULLISH" else "BULLISH"
+        ifvgs.append(
+            {
+                "id": f"i{f['id']}",
+                "type": use_type,
+                "origin_type": f["type"],
+                "label": "iFVG",
+                "source_label": f["label"],
+                "time": f["time"],
+                "impulse_time": f["impulse_time"],
+                "end_time": last_chart_time,
+                "ro_time": f["ro_time"],
+                "mitigated_ro_time": f.get("mitigated_ro_time"),
+                "top": f["top"],
+                "bottom": f["bottom"],
+                "ce": f["ce"],
+                "size": f["size"],
+                "role_flipped": True,
+                "distance": round(
+                    abs(current_price - f["ce"]),
+                    dp,
+                ),
+            }
+        )
+    ifvgs = ifvgs[-8:]
+
+    # Merge CISD into structure stream (same markers channel); keep chronological.
+    merged_structure = sorted(
+        structure_events + cisd_events,
+        key=lambda e: e["time"],
+    )
+
+    active_obs = [b for b in order_blocks if b.get("kind") == "ORDER_BLOCK"]
+    active_bbs = [b for b in order_blocks if b.get("kind") == "BREAKER"]
+
     payload: dict[str, Any] = {
         "symbol": symbol.upper().strip(),
         "yahoo_symbol": yahoo_symbol,
@@ -681,22 +818,25 @@ def compute_smc(
         "atr": current_atr,
         "min_atr_mult": min_atr_mult,
         "structure_trend": resolved_trend,
-        "last_structure_event": structure_events[-1] if structure_events else None,
+        "last_structure_event": merged_structure[-1] if merged_structure else None,
         "killzone": _killzone_now(),
         "dealing_range": dealing_range,
         "summary": {
             "open_bull_fvg_count": sum(1 for f in active_fvgs if f["type"] == "BULLISH"),
             "open_bear_fvg_count": sum(1 for f in active_fvgs if f["type"] == "BEARISH"),
             "mitigated_fvg_count": sum(1 for f in fvgs if f["status"] == "MITIGATED"),
-            "active_ob_count": len(order_blocks),
+            "ifvg_count": len(ifvgs),
+            "active_ob_count": len(active_obs),
+            "breaker_count": len(active_bbs),
             "nearest_bear_fvg": above_bear_fvgs[0] if above_bear_fvgs else None,
             "nearest_bull_fvg": below_bull_fvgs[0] if below_bull_fvgs else None,
             "nearest_bsl": liquidity_bsl[0] if liquidity_bsl else None,
             "nearest_ssl": liquidity_ssl[0] if liquidity_ssl else None,
         },
         "fvgs": fvgs,
+        "ifvgs": ifvgs,
         "order_blocks": order_blocks,
-        "structure_events": structure_events[-16:],
+        "structure_events": merged_structure[-20:],
         "sweeps": sweeps[-12:],
         "liquidity": {
             "bsl": liquidity_bsl[:6],

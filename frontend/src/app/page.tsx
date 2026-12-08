@@ -99,7 +99,7 @@ const TABS: { id: LabTab; label: string; hint: string; icon: typeof Activity }[]
     {
       id: "smc",
       label: "SMC / FVG (ICT)",
-      hint: "Fair Value Gaps (BISI/SIBI + CE) · Order Blocks · BOS/CHoCH · BSL/SSL · OTE",
+      hint: "FVG / iFVG · OB / Breaker · BOS / CHoCH / MSS / CISD · BSL/SSL · OTE",
       icon: Crosshair,
     },
     {

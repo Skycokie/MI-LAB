@@ -686,10 +686,13 @@ export type SmcFvg = {
 
 export type SmcOrderBlock = {
   id: string;
+  kind?: "ORDER_BLOCK" | "BREAKER" | string;
   type: "BULLISH" | "BEARISH";
+  origin_type?: "BULLISH" | "BEARISH" | string;
   time: number;
   end_time: number;
   ro_time: string;
+  break_ro_time?: string | null;
   top: number;
   bottom: number;
   ce: number;
@@ -697,13 +700,42 @@ export type SmcOrderBlock = {
   status: "OPEN" | "TESTED" | string;
 };
 
+export type SmcIfvg = {
+  id: string;
+  type: "BULLISH" | "BEARISH";
+  origin_type: "BULLISH" | "BEARISH" | string;
+  label: "iFVG" | string;
+  source_label: string;
+  time: number;
+  impulse_time: number;
+  end_time: number;
+  ro_time: string;
+  mitigated_ro_time: string | null;
+  top: number;
+  bottom: number;
+  ce: number;
+  size: number;
+  role_flipped: boolean;
+  distance: number;
+};
+
 export type SmcStructureEvent = {
-  type: "BOS_BULL" | "BOS_BEAR" | "CHOCH_BULL" | "CHOCH_BEAR" | string;
+  type:
+    | "BOS_BULL"
+    | "BOS_BEAR"
+    | "CHOCH_BULL"
+    | "CHOCH_BEAR"
+    | "MSS_BULL"
+    | "MSS_BEAR"
+    | "CISD_BULL"
+    | "CISD_BEAR"
+    | string;
   direction: "BULLISH" | "BEARISH";
   time: number;
   swing_time: number;
   ro_time: string;
   price: number;
+  mss?: boolean;
 };
 
 export type SmcSweep = {
@@ -779,13 +811,16 @@ export type SmcResponse = {
     open_bull_fvg_count: number;
     open_bear_fvg_count: number;
     mitigated_fvg_count: number;
+    ifvg_count?: number;
     active_ob_count: number;
+    breaker_count?: number;
     nearest_bear_fvg: SmcFvg | null;
     nearest_bull_fvg: SmcFvg | null;
     nearest_bsl: SmcLiquidityLevel | null;
     nearest_ssl: SmcLiquidityLevel | null;
   };
   fvgs: SmcFvg[];
+  ifvgs?: SmcIfvg[];
   order_blocks: SmcOrderBlock[];
   structure_events: SmcStructureEvent[];
   sweeps: SmcSweep[];

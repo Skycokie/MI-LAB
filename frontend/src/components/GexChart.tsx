@@ -19,6 +19,7 @@ import {
   type GexAvailable,
   type GexResponse,
 } from "@/lib/api";
+import ChartFrame from "@/components/ChartFrame";
 import { useLab } from "@/context/LabContext";
 
 type Props = {
@@ -208,7 +209,8 @@ export default function GexChart({ ticker, refreshKey }: Props) {
         </div>
       </div>
 
-      <div className="h-[420px] w-full">
+      <ChartFrame heightClass="h-[420px]" label={`GEX ${available.ticker}`}>
+        <div className="h-full w-full">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart
             data={chartData}
@@ -271,7 +273,8 @@ export default function GexChart({ ticker, refreshKey }: Props) {
             </Bar>
           </BarChart>
         </ResponsiveContainer>
-      </div>
+        </div>
+      </ChartFrame>
       <p className="text-xs text-zinc-500">
         Green = Call Gamma (dealers long gamma) · Red = Put Gamma · Yellow =
         spot

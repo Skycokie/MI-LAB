@@ -16,6 +16,7 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import type { CanvasRenderingTarget2D } from "fancy-canvas";
+import ChartFrame from "@/components/ChartFrame";
 import type { SmcFvg, SmcLiquidityLevel, SmcResponse } from "@/lib/api";
 import { fmtPriceFor, isFxSymbol, priceDecimals } from "@/lib/format";
 
@@ -201,7 +202,7 @@ export default function IctForecastChart({ symbol, exec, plan }: Props) {
     const futureEnd = (lastTime + HORIZON_BARS * STEP_SEC) as UTCTimestamp;
 
     const chart = createChart(el, {
-      height: 380,
+      autoSize: true,
       layout: {
         background: { type: ColorType.Solid, color: "#09090b" },
         textColor: "#a1a1aa",
@@ -372,14 +373,8 @@ export default function IctForecastChart({ symbol, exec, plan }: Props) {
     }
 
     chart.timeScale().fitContent();
-    const ro = new ResizeObserver((entries) => {
-      const w = entries[0]?.contentRect.width;
-      if (w) chart.applyOptions({ width: w });
-    });
-    ro.observe(el);
 
     return () => {
-      ro.disconnect();
       chart.remove();
     };
   }, [symbol, exec, entry, stop, t1, t2, fvg, isLong, confirmed, directionLabel]);
@@ -408,7 +403,12 @@ export default function IctForecastChart({ symbol, exec, plan }: Props) {
 
   return (
     <div className="space-y-2">
-      <div ref={containerRef} className="w-full overflow-hidden rounded border border-zinc-800" />
+      <ChartFrame heightClass="h-[380px]" label={`ICT forecast ${symbol}`}>
+        <div
+          ref={containerRef}
+          className="h-full w-full overflow-hidden rounded border border-zinc-800"
+        />
+      </ChartFrame>
       {!confirmed && (
         <p className="text-[11px] leading-relaxed text-zinc-400">
           <span className="rounded border border-red-500/40 bg-red-500/10 px-1.5 py-0.5 font-semibold text-red-300">
