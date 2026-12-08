@@ -52,6 +52,8 @@ _PROXIES: dict[str, str] = {
     "XAGUSD": "SLV",
     "OIL": "USO",
     "BRENT": "BNO",
+    "GASOLINE": "UGA",
+    "RBOB": "UGA",
     "EURUSD": "FXE",
     "GBPUSD": "FXB",
     "USDJPY": "FXY",

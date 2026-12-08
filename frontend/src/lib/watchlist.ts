@@ -49,6 +49,13 @@ export const DEFAULT_FOREX_WATCHLIST: WatchItem[] = [
   { symbol: "GBPJPY", label: "Pound / Yen", addedAt: "default" },
   { symbol: "AUDUSD", label: "Aussie / Dollar", addedAt: "default" },
   { symbol: "XAUUSD", label: "Gold (GC futures)", addedAt: "default" },
+  // XTB "GASOLINE" — NYMEX RBOB via Capital epic GASOLINE
+  { symbol: "GASOLINE", label: "Gasoline (RBOB)", addedAt: "default" },
+];
+
+/** Always keep these on the forex board even if localStorage predates them. */
+const FOREX_ENSURE: WatchItem[] = [
+  { symbol: "GASOLINE", label: "Gasoline (RBOB)", addedAt: "default" },
 ];
 
 /** Broker-style crypto CFDs (BTC.US) — quotes via Yahoo, bars via HTX. */
@@ -203,7 +210,14 @@ export function resetIndicesWatchlist(): WatchItem[] {
 }
 
 export function loadForexWatchlist(): WatchItem[] {
-  return loadNamedWatchlist(FOREX_STORAGE_KEY, DEFAULT_FOREX_WATCHLIST);
+  const items = loadNamedWatchlist(FOREX_STORAGE_KEY, DEFAULT_FOREX_WATCHLIST);
+  const missing = FOREX_ENSURE.filter(
+    (seed) => !items.some((i) => i.symbol === seed.symbol),
+  );
+  if (!missing.length) return items;
+  const next = [...items, ...missing];
+  saveNamedWatchlist(FOREX_STORAGE_KEY, next);
+  return next;
 }
 
 export function addToForexWatchlist(

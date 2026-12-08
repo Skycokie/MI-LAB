@@ -31,6 +31,7 @@ Set `NEXT_PUBLIC_API_URL` to the backend URL (default `http://localhost:8000`).
 ## Railway
 
 - Project: **MI-LAB**
+- **App (UI):** https://frontend-production-fe2be6b1.up.railway.app
 - Backend URL: https://backend-production-35920.up.railway.app
 - Dashboard: https://railway.com/project/1346917b-b043-4e28-8f67-4cf80f92ad72
 

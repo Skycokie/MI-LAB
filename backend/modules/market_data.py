@@ -121,6 +121,8 @@ _FOREX_ALIASES: set[str] = {
     "OIL",
     "USOIL",
     "BRENT",
+    "GASOLINE",
+    "RBOB",
     "VIX",
     "US10Y",
     "TNX",

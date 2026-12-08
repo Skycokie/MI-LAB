@@ -15,6 +15,8 @@ if (process.env.NODE_ENV === "development") {
 }
 
 const nextConfig: NextConfig = {
+  // Slim production image for Railway (node server.js from .next/standalone).
+  output: "standalone",
   // Browser MCP / local tooling often opens http://127.0.0.1:3000 while `next dev`
   // advertises localhost — without this, client HMR/dev assets are blocked.
   allowedDevOrigins: ["127.0.0.1", "localhost"],

@@ -90,6 +90,8 @@ SYMBOL_PROXY: dict[str, str] = {
     "OIL": "CL=F",
     "USOIL": "CL=F",
     "BRENT": "BZ=F",
+    "GASOLINE": "RB=F",
+    "RBOB": "RB=F",
     # Sentiment / macro indicators
     "VIX": "^VIX",
     "US10Y": "^TNX",

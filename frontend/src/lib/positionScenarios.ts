@@ -74,6 +74,8 @@ export type ForecastSnapshot = {
   trend15m: string | null;
   trend1h: string | null;
   exec_trend: string | null;
+  /** Last completed forecasts (newest first), capped at 10. */
+  history?: ForecastHistoryEntry[];
 };
 
 export type ChosenScenario = {
@@ -83,6 +85,55 @@ export type ChosenScenario = {
   at_time: number | null;
   at_ro: string | null;
 };
+
+/** Why a forecast horizon ended — triggers the next automatic snapshot. */
+export type ForecastEnd = {
+  /** "confirmed" = mid-path scenario (FVG / sweep / rejection) locked in. */
+  kind: "invalidation" | "target" | "confirmed" | "expired";
+  reason: string;
+  at_time: number;
+  at_ro: string | null;
+};
+
+/** Path kept so the followed scenario stays thick on the chart after restart. */
+export type ForecastHistoryPath = {
+  id: ScenarioId;
+  title: string;
+  color: string;
+  waypoints: ScenarioWaypoint[];
+};
+
+/** One completed forecast cycle kept for the status line + chart. */
+export type ForecastHistoryEntry = {
+  anchor_time: number;
+  anchor_ro: string | null;
+  anchor_price: number;
+  interval: string;
+  ended: ForecastEnd;
+  chosen_id: ScenarioId | null;
+  chosen_reason: string | null;
+  chosen_confirmed: boolean;
+  /** Waypoints of the scenario price followed — drawn thick after the cycle ends. */
+  chosen_path?: ForecastHistoryPath | null;
+  /** "auto" when the next forecast started by itself; "manual" on Reancorează. */
+  restart: "auto" | "manual";
+};
+
+/** Slim path payload for history from the followed scenario, if any. */
+export function historyPathFromSnapshot(
+  snapshot: ForecastSnapshot,
+  chosenId: ScenarioId | null,
+): ForecastHistoryPath | null {
+  if (!chosenId) return null;
+  const sc = snapshot.scenarios.find((s) => s.id === chosenId && s.available);
+  if (!sc || sc.waypoints.length < 2) return null;
+  return {
+    id: sc.id,
+    title: sc.title,
+    color: sc.color,
+    waypoints: sc.waypoints,
+  };
+}
 
 export const SCENARIO_META: Record<
   ScenarioId,
@@ -698,34 +749,19 @@ function candleStepSec(candles: CandleLike[]): number | null {
 }
 
 /**
- * Pick which scenario price has followed since the forecast anchor.
- * Uses closed candles only (drops the last / forming bar). Once one candle
- * has closed after the entry a scenario is always picked: a confirmed event
- * if there is one, otherwise the direction of the last close (unconfirmed).
+ * Closed candles that count for evaluation after the forecast anchor.
+ * Drops the forming last bar. When the entry lands mid-candle, that candle
+ * is included once it has closed, but only for the move from the anchor
+ * price to its close (real high/low may predate the entry).
  */
-export function evaluateChosenScenario(
-  snapshot: ForecastSnapshot,
+export function closedAfterAnchor(
+  snapshot: Pick<ForecastSnapshot, "anchor_time" | "anchor_price">,
   candles: CandleLike[],
-): ChosenScenario {
-  const side = snapshot.side;
-  const isBuy = side === "BUY";
-  const levels = snapshot.levels;
-  const atr = Math.max(snapshot.atr, 1e-9);
-  const avail = new Set(
-    snapshot.scenarios.filter((s) => s.available).map((s) => s.id),
-  );
-
-  // Closed bars at or after the anchor candle (exclude forming last bar).
+): CandleLike[] {
   const closed =
     candles.length > 1 ? candles.slice(0, -1) : candles.length === 1 ? [] : [];
   const after = closed.filter((c) => c.time >= snapshot.anchor_time);
 
-  // The entry usually lands a few seconds into a candle, so that candle starts
-  // before the anchor and the filter above drops it — the first evaluation
-  // would then wait for the *next* candle to close. Count the entry candle
-  // too, but only for what is known to have happened after the entry: the
-  // move from the anchor price to its close. Its real high / low may predate
-  // the entry and must not confirm anything.
   const stepSec = candleStepSec(candles);
   if (stepSec != null) {
     let entryCandle: CandleLike | null = null;
@@ -742,6 +778,239 @@ export function evaluateChosenScenario(
       });
     }
   }
+  return after;
+}
+
+/**
+ * First candle that ends the forecast horizon so the next one can start:
+ * invalidation close, T1 touch, a mid-path confirmation (FVG / sweep /
+ * rejection), or EVAL.HORIZON closed bars. Invalidation wins over T1 over
+ * mid-path confirms on the same bar.
+ */
+export function forecastEnd(
+  snapshot: ForecastSnapshot,
+  candles: CandleLike[],
+): ForecastEnd | null {
+  const isBuy = snapshot.side === "BUY";
+  const levels = snapshot.levels;
+  const atr = Math.max(snapshot.atr, 1e-9);
+  const avail = new Set(
+    snapshot.scenarios.filter((s) => s.available).map((s) => s.id),
+  );
+  const after = closedAfterAnchor(snapshot, candles);
+
+  let pendingSweep: { idx: number; level: number } | null = null;
+  let pendingReject: { idx: number; level: number } | null = null;
+
+  for (let i = 0; i < after.length; i++) {
+    const c = after[i];
+    const ro = c.ro_time ?? null;
+
+    if (
+      avail.has("invalidation") &&
+      levels.invalidation != null &&
+      (isBuy ? c.close < levels.invalidation : c.close > levels.invalidation)
+    ) {
+      return {
+        kind: "invalidation",
+        reason: isBuy
+          ? "închidere sub invalidare"
+          : "închidere peste invalidare",
+        at_time: c.time,
+        at_ro: ro,
+      };
+    }
+
+    if (
+      avail.has("continuation") &&
+      levels.t1 != null &&
+      (isBuy ? c.high >= levels.t1 : c.low <= levels.t1)
+    ) {
+      return {
+        kind: "target",
+        reason: isBuy ? "maximul a atins T1" : "minimul a atins T1",
+        at_time: c.time,
+        at_ro: ro,
+      };
+    }
+
+    // Mid-path confirms also end the cycle so a fresh path can start.
+    if (
+      avail.has("fvg_retest") &&
+      levels.supportTop != null &&
+      levels.supportBottom != null
+    ) {
+      const entered = isBuy
+        ? c.low <= levels.supportTop && c.low >= levels.supportBottom - 1e-12
+        : c.high >= levels.supportBottom && c.high <= levels.supportTop + 1e-12;
+      const held = isBuy
+        ? c.close >= levels.supportBottom
+        : c.close <= levels.supportTop;
+      if (entered && held) {
+        return {
+          kind: "confirmed",
+          reason: isBuy ? "a intrat în BISI" : "a intrat în SIBI",
+          at_time: c.time,
+          at_ro: ro,
+        };
+      }
+    }
+
+    if (avail.has("liquidity_sweep") && levels.adverseLiq != null) {
+      const pierced = isBuy
+        ? c.low < levels.adverseLiq
+        : c.high > levels.adverseLiq;
+      const reclaimed = isBuy
+        ? c.close > levels.adverseLiq
+        : c.close < levels.adverseLiq;
+      if (pierced && reclaimed) {
+        return {
+          kind: "confirmed",
+          reason: isBuy ? "sweep SSL + reclaim" : "sweep BSL + reclaim",
+          at_time: c.time,
+          at_ro: ro,
+        };
+      }
+      if (pierced && !reclaimed) {
+        pendingSweep = { idx: i, level: levels.adverseLiq };
+      } else if (pendingSweep && i - pendingSweep.idx <= EVAL.SWEEP_CONFIRM_BARS) {
+        const ok = isBuy
+          ? c.close > pendingSweep.level
+          : c.close < pendingSweep.level;
+        if (ok) {
+          return {
+            kind: "confirmed",
+            reason: isBuy ? "sweep SSL + reclaim" : "sweep BSL + reclaim",
+            at_time: c.time,
+            at_ro: ro,
+          };
+        }
+      } else if (pendingSweep && i - pendingSweep.idx > EVAL.SWEEP_CONFIRM_BARS) {
+        pendingSweep = null;
+      }
+    }
+
+    if (avail.has("rejection") && levels.obstacle != null) {
+      const touched = isBuy
+        ? c.high >= levels.obstacle
+        : c.low <= levels.obstacle;
+      const closedAway = isBuy
+        ? c.close <= levels.obstacle - EVAL.REJECTION_CLOSE_ATR * atr
+        : c.close >= levels.obstacle + EVAL.REJECTION_CLOSE_ATR * atr;
+      if (touched && closedAway) {
+        return {
+          kind: "confirmed",
+          reason: "respingere la obstacol",
+          at_time: c.time,
+          at_ro: ro,
+        };
+      }
+      if (touched && !closedAway) {
+        pendingReject = { idx: i, level: levels.obstacle };
+      } else if (
+        pendingReject &&
+        i - pendingReject.idx <= EVAL.REJECTION_CONFIRM_BARS
+      ) {
+        const ok = isBuy
+          ? c.close <= pendingReject.level - EVAL.REJECTION_CLOSE_ATR * atr
+          : c.close >= pendingReject.level + EVAL.REJECTION_CLOSE_ATR * atr;
+        if (ok) {
+          return {
+            kind: "confirmed",
+            reason: "respingere la obstacol",
+            at_time: c.time,
+            at_ro: ro,
+          };
+        }
+      } else if (
+        pendingReject &&
+        i - pendingReject.idx > EVAL.REJECTION_CONFIRM_BARS
+      ) {
+        pendingReject = null;
+      }
+    }
+  }
+
+  if (after.length >= EVAL.HORIZON) {
+    const last = after[EVAL.HORIZON - 1];
+    return {
+      kind: "expired",
+      reason: `${EVAL.HORIZON} lumânări fără confirmare, invalidare sau T1`,
+      at_time: last.time,
+      at_ro: last.ro_time ?? null,
+    };
+  }
+  return null;
+}
+
+/** Cap stored completed cycles so the JSON stays small. */
+export const FORECAST_HISTORY_CAP = 10;
+
+/**
+ * Append a completed cycle to the front of history (newest first).
+ */
+export function prependForecastHistory(
+  previous: ForecastHistoryEntry[] | undefined,
+  entry: ForecastHistoryEntry,
+): ForecastHistoryEntry[] {
+  return [entry, ...(previous ?? [])].slice(0, FORECAST_HISTORY_CAP);
+}
+
+/**
+ * True when a later close gives back the confirmation level of `id`.
+ * BUY/SELL mirrored: close back through T1, FVG far edge, sweep reclaim,
+ * rejection obstacle, or invalidation level.
+ */
+function confirmationBroken(
+  id: ScenarioId,
+  close: number,
+  isBuy: boolean,
+  levels: ScenarioEvalLevels,
+): boolean {
+  switch (id) {
+    case "continuation":
+      if (levels.t1 == null) return false;
+      return isBuy ? close < levels.t1 : close > levels.t1;
+    case "fvg_retest":
+      if (levels.supportTop == null || levels.supportBottom == null) return false;
+      return isBuy
+        ? close < levels.supportBottom
+        : close > levels.supportTop;
+    case "liquidity_sweep":
+      if (levels.adverseLiq == null) return false;
+      return isBuy ? close < levels.adverseLiq : close > levels.adverseLiq;
+    case "rejection":
+      if (levels.obstacle == null) return false;
+      return isBuy ? close > levels.obstacle : close < levels.obstacle;
+    case "invalidation":
+      if (levels.invalidation == null) return false;
+      return isBuy ? close > levels.invalidation : close < levels.invalidation;
+    default:
+      return false;
+  }
+}
+
+/**
+ * Pick which scenario price has followed since the forecast anchor.
+ * Uses closed candles only (drops the last / forming bar). Once one candle
+ * has closed after the entry a scenario is always picked: a confirmed event
+ * if there is one, otherwise the direction of the last close (unconfirmed).
+ * A confirmed pick is cleared when a later candle closes back through its
+ * confirmation level, so the chart can follow a newer path.
+ */
+export function evaluateChosenScenario(
+  snapshot: ForecastSnapshot,
+  candles: CandleLike[],
+): ChosenScenario {
+  const side = snapshot.side;
+  const isBuy = side === "BUY";
+  const levels = snapshot.levels;
+  const atr = Math.max(snapshot.atr, 1e-9);
+  const avail = new Set(
+    snapshot.scenarios.filter((s) => s.available).map((s) => s.id),
+  );
+
+  const after = closedAfterAnchor(snapshot, candles);
 
   type Ev = {
     id: ScenarioId;
@@ -762,6 +1031,14 @@ export function evaluateChosenScenario(
   for (let i = 0; i < after.length; i++) {
     const c = after[i];
     const ro = c.ro_time ?? null;
+
+    // An old confirmation dies when price closes back through its level.
+    if (
+      state.last?.confirmed &&
+      confirmationBroken(state.last.id, c.close, isBuy, levels)
+    ) {
+      state.last = null;
+    }
 
     // Invalidate first (strongest structural break).
     if (

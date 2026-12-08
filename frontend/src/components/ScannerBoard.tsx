@@ -1,14 +1,19 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
-import { BarChart3, Grid3x3, Layers, Radar } from "lucide-react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
+import { BarChart3, Crosshair, Grid3x3, Layers, Radar } from "lucide-react";
 import {
   fetchJson,
+  postJson,
   withRefresh,
+  type EntryScanHit,
+  type EntryScanResponse,
   type MomentumHit,
   type MomentumScanResponse,
 } from "@/lib/api";
 import { useLab } from "@/context/LabContext";
+
+type ScannerView = "entries" | "momentum";
 
 function fmtPct(n: number): string {
   const sign = n > 0 ? "+" : "";
@@ -21,7 +26,287 @@ function fmtVol(n: number): string {
   return String(n);
 }
 
+function fmtPx(n: number | null | undefined): string {
+  if (n == null || Number.isNaN(n)) return "—";
+  const abs = Math.abs(n);
+  if (abs >= 1000) return n.toFixed(1);
+  if (abs >= 10) return n.toFixed(2);
+  return n.toFixed(4);
+}
+
+function feedLabel(source: string): string {
+  if (source === "capital_cfd") return "Capital";
+  if (source === "htx") return "HTX";
+  return source;
+}
+
+function etaLabel(nextDue: string | null, now: number): string {
+  if (!nextDue) return "—";
+  const ms = new Date(nextDue).getTime() - now;
+  if (Number.isNaN(ms) || ms <= 0) return "due";
+  const m = Math.floor(ms / 60000);
+  const s = Math.floor((ms % 60000) / 1000);
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
 export default function ScannerBoard() {
+  const [view, setView] = useState<ScannerView>("entries");
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap gap-1 rounded-lg border border-zinc-800 bg-zinc-950 p-1">
+        <ViewTab
+          active={view === "entries"}
+          onClick={() => setView("entries")}
+          label="Intrări"
+        />
+        <ViewTab
+          active={view === "momentum"}
+          onClick={() => setView("momentum")}
+          label="Momentum US"
+        />
+      </div>
+      {view === "entries" ? <EntriesPanel /> : <MomentumPanel />}
+    </div>
+  );
+}
+
+function ViewTab({
+  active,
+  onClick,
+  label,
+}: {
+  active: boolean;
+  onClick: () => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded px-3 py-1.5 text-xs font-medium ${
+        active
+          ? "bg-amber-500/15 text-amber-300"
+          : "text-zinc-500 hover:text-zinc-300"
+      }`}
+    >
+      {label}
+    </button>
+  );
+}
+
+function EntriesPanel() {
+  const { refreshKey, openSymbol } = useLab();
+  const [snap, setSnap] = useState<EntryScanResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [now, setNow] = useState(0);
+
+  const load = useCallback(async () => {
+    const res = await fetchJson<EntryScanResponse>("/api/scanner/entries");
+    setSnap(res);
+    setError(null);
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    load().catch((err: Error) => {
+      if (!cancelled) {
+        setError(err.message);
+        setLoading(false);
+      }
+    });
+    const poll = setInterval(() => {
+      load().catch(() => null);
+    }, 10 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(poll);
+    };
+  }, [load, refreshKey]);
+
+  const running = Boolean(snap?.running);
+  useEffect(() => {
+    if (!running) return;
+    const id = setInterval(() => {
+      load().catch(() => null);
+    }, 4000);
+    return () => clearInterval(id);
+  }, [running, load]);
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  async function scanNow() {
+    setLoading(true);
+    try {
+      await postJson("/api/scanner/entries/run", {});
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setLoading(false);
+    }
+  }
+
+  const hits = snap?.hits ?? [];
+  const asOf = snap?.as_of
+    ? new Date(snap.as_of).toLocaleTimeString("ro-RO", {
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZone: "Europe/Bucharest",
+      })
+    : null;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="inline-flex items-center gap-2 text-lg font-semibold text-zinc-100">
+            <Radar className="h-5 w-5 text-amber-400" />
+            Intrări Sweep live
+          </h2>
+          <p className="text-xs text-zinc-500">
+            ENTRY_ZONE A/B · Capital CFD + HTX · scan la 10 min
+            {snap
+              ? ` · ${snap.scanned} task-uri / ${snap.universe} simboluri · ${hits.length} hit-uri`
+              : ""}
+            {asOf ? ` · last ${asOf} RO` : ""}
+            {snap?.skipped_delayed
+              ? ` · ${snap.skipped_delayed} delayed skip`
+              : ""}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-mono text-zinc-500">
+            {running
+              ? "scanning…"
+              : `next ${etaLabel(snap?.next_due ?? null, now)}`}
+          </span>
+          <button
+            type="button"
+            onClick={() => void scanNow()}
+            disabled={running}
+            className="rounded border border-zinc-700 bg-black px-3 py-1.5 font-medium text-zinc-300 hover:border-amber-500 hover:text-amber-400 disabled:opacity-50"
+          >
+            Scan now
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300">
+          {error}
+        </div>
+      )}
+
+      <div className="overflow-x-auto rounded-lg border border-zinc-800">
+        <table className="min-w-full text-left text-sm">
+          <thead className="border-b border-zinc-800 bg-zinc-950 text-[11px] uppercase tracking-wider text-zinc-500">
+            <tr>
+              <th className="px-3 py-2.5 font-medium">Symbol</th>
+              <th className="px-3 py-2.5 font-medium">TF</th>
+              <th className="px-3 py-2.5 font-medium">Side</th>
+              <th className="px-3 py-2.5 font-medium">Grade</th>
+              <th className="px-3 py-2.5 font-medium">Entry</th>
+              <th className="px-3 py-2.5 font-medium">Stop</th>
+              <th className="px-3 py-2.5 font-medium">T1</th>
+              <th className="px-3 py-2.5 font-medium">RR</th>
+              <th className="px-3 py-2.5 font-medium">Live</th>
+              <th className="px-3 py-2.5 font-medium">Last bar</th>
+              <th className="px-3 py-2.5 font-medium">Open</th>
+            </tr>
+          </thead>
+          <tbody>
+            {hits.length === 0 && (loading || running) && (
+              <tr>
+                <td
+                  colSpan={11}
+                  className="px-3 py-10 text-center text-sm text-zinc-500"
+                >
+                  {running
+                    ? "Scan live în curs (Capital + HTX)…"
+                    : "Se încarcă snapshot-ul de intrări…"}
+                </td>
+              </tr>
+            )}
+            {hits.length === 0 && !loading && !running && (
+              <tr>
+                <td
+                  colSpan={11}
+                  className="px-3 py-10 text-center text-sm text-zinc-500"
+                >
+                  Nicio ENTRY_ZONE A/B live acum. Următorul scan automat e în
+                  ~10 min, sau Scan now.
+                </td>
+              </tr>
+            )}
+            {hits.map((h) => (
+              <EntryRow
+                key={`${h.symbol}-${h.interval}-${h.side}`}
+                hit={h}
+                onSmc={() => openSymbol(h.symbol, "smc")}
+              />
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function EntryRow({
+  hit: h,
+  onSmc,
+}: {
+  hit: EntryScanHit;
+  onSmc: () => void;
+}) {
+  const long = h.side === "LONG";
+  return (
+    <tr className="border-b border-zinc-900/80 hover:bg-zinc-900/50">
+      <td className="px-3 py-2.5">
+        <div className="font-mono font-semibold text-amber-400">{h.symbol}</div>
+        <div className="truncate text-[10px] text-zinc-600">
+          {h.htf_trend || h.label || "—"}
+        </div>
+      </td>
+      <td className="px-3 py-2.5 font-mono text-zinc-300">{h.interval}</td>
+      <td className="px-3 py-2.5 font-mono">
+        <span className={long ? "text-emerald-400" : "text-red-400"}>
+          {h.side || "—"}
+        </span>
+      </td>
+      <td className="px-3 py-2.5 font-mono">
+        <span className={h.grade === "A" ? "text-emerald-400" : "text-amber-400"}>
+          {h.grade}
+        </span>
+      </td>
+      <td className="px-3 py-2.5 font-mono text-zinc-200">{fmtPx(h.entry)}</td>
+      <td className="px-3 py-2.5 font-mono text-zinc-400">{fmtPx(h.stop)}</td>
+      <td className="px-3 py-2.5 font-mono text-zinc-200">{fmtPx(h.target)}</td>
+      <td className="px-3 py-2.5 font-mono text-zinc-300">
+        {h.target_rr != null ? `${h.target_rr.toFixed(2)}R` : "—"}
+      </td>
+      <td className="px-3 py-2.5">
+        <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+          {feedLabel(h.data_source)}
+        </span>
+      </td>
+      <td className="px-3 py-2.5 font-mono text-[11px] text-zinc-500">
+        {h.last_bar_time_ro || "—"}
+      </td>
+      <td className="px-3 py-2.5">
+        <OpenBtn label="SMC" icon={Crosshair} onClick={onSmc} />
+      </td>
+    </tr>
+  );
+}
+
+function MomentumPanel() {
   const { refreshKey, openSymbol } = useLab();
   const [minGap, setMinGap] = useState(3);
   const [minRvol, setMinRvol] = useState(2);

@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   evaluateChosenScenario,
+  forecastEnd,
   interpolateScenarioPath,
   EVAL,
 } from "../src/lib/positionScenarios.ts";
@@ -446,5 +447,200 @@ describe("evaluateChosenScenario SELL (mirrored)", () => {
     const r = evaluateChosenScenario(s, candles);
     assert.equal(r.id, "liquidity_sweep");
     assert.equal(r.confirmed, true);
+  });
+
+  it("rejection confirmation is lost when close goes back through the obstacle", () => {
+    // SELL: confirm rejection (touch 98, close ≥ 100.5), then close back below 98.
+    const s = snap(
+      "SELL",
+      { obstacle: 98, t1: 90, adverseLiq: 106, invalidation: 110 },
+      ["continuation", "rejection", "liquidity_sweep", "invalidation"],
+    );
+    const closeAway = 98 + EVAL.REJECTION_CLOSE_ATR * 10; // 100.5
+    const candles = [
+      candle(1000, 100, 101, 99, 100),
+      candle(1300, 100, 100, 97, closeAway), // rejection confirmed
+      candle(1600, closeAway, closeAway + 1, 99, 100),
+      candle(1900, 100, 100, 96, 97), // close back through obstacle
+      candle(2200, 97, 98, 96, 97),
+    ];
+    const r = evaluateChosenScenario(s, candles);
+    assert.equal(r.confirmed, false);
+    assert.notEqual(r.id, "rejection");
+  });
+
+  it("continuation confirmation is lost when close gives back T1", () => {
+    const s = snap("BUY", { t1: 110, invalidation: 90 }, [
+      "continuation",
+      "invalidation",
+    ]);
+    const candles = [
+      candle(1000, 100, 101, 99, 100),
+      candle(1300, 105, 111, 104, 110), // T1 hit
+      candle(1600, 110, 111, 108, 109),
+      candle(1900, 109, 109, 107, 108), // close back below T1
+      candle(2200, 108, 109, 107, 108),
+    ];
+    const r = evaluateChosenScenario(s, candles);
+    // Confirmation dies; directional fallback may still pick continuation.
+    assert.equal(r.confirmed, false);
+    assert.match(r.reason, /neconfirmat/);
+  });
+});
+
+describe("forecastEnd", () => {
+  it("SELL closes above invalidation", () => {
+    const s = snap("SELL", { invalidation: 106, t1: 90 }, [
+      "invalidation",
+      "continuation",
+    ]);
+    const candles = [
+      candle(1000, 100, 101, 99, 100),
+      candle(1300, 104, 108, 103, 107),
+      candle(1600, 107, 108, 106, 107), // forming
+    ];
+    const r = forecastEnd(s, candles);
+    assert.equal(r?.kind, "invalidation");
+    assert.match(r.reason, /peste invalidare/);
+    assert.equal(r.at_time, 1300);
+  });
+
+  it("BUY closes below invalidation", () => {
+    const s = snap("BUY", { invalidation: 94, t1: 110 }, [
+      "invalidation",
+      "continuation",
+    ]);
+    const candles = [
+      candle(1000, 100, 101, 99, 100),
+      candle(1300, 96, 97, 92, 93),
+      candle(1600, 93, 94, 92, 93),
+    ];
+    const r = forecastEnd(s, candles);
+    assert.equal(r?.kind, "invalidation");
+    assert.match(r.reason, /sub invalidare/);
+  });
+
+  it("wick through invalidation without a close does not end", () => {
+    const s = snap("SELL", { invalidation: 106, t1: 90 }, [
+      "invalidation",
+      "continuation",
+    ]);
+    const candles = [
+      candle(1000, 100, 101, 99, 100),
+      candle(1300, 104, 108, 103, 105), // high above, close below
+      candle(1600, 105, 106, 104, 105),
+    ];
+    const r = forecastEnd(s, candles);
+    assert.equal(r, null);
+  });
+
+  it("T1 reached ends as target", () => {
+    const s = snap("BUY", { t1: 110, invalidation: 90 }, [
+      "continuation",
+      "invalidation",
+    ]);
+    const candles = [
+      candle(1000, 100, 101, 99, 100),
+      candle(1300, 105, 111, 104, 109),
+      candle(1600, 109, 110, 108, 109),
+    ];
+    const r = forecastEnd(s, candles);
+    assert.equal(r?.kind, "target");
+    assert.match(r.reason, /T1/);
+  });
+
+  it("invalidation beats T1 on the same candle", () => {
+    const s = snap("BUY", { t1: 110, invalidation: 94 }, [
+      "continuation",
+      "invalidation",
+    ]);
+    const candles = [
+      candle(1000, 100, 101, 99, 100),
+      // high hits T1 and close breaks invalidation in one bar
+      candle(1300, 100, 111, 92, 93),
+      candle(1600, 93, 94, 92, 93),
+    ];
+    const r = forecastEnd(s, candles);
+    assert.equal(r?.kind, "invalidation");
+  });
+
+  it("23 closed bars do not expire; 24 do", () => {
+    const s = snap("BUY", { t1: 200, invalidation: 10 }, [
+      "continuation",
+      "invalidation",
+    ]);
+    const mk = (nClosed) => {
+      const out = [];
+      for (let i = 0; i < nClosed; i++) {
+        out.push(candle(1000 + i * 300, 100, 101, 99, 100));
+      }
+      out.push(candle(1000 + nClosed * 300, 100, 101, 99, 100)); // forming
+      return out;
+    };
+    assert.equal(forecastEnd(s, mk(23)), null);
+    const ended = forecastEnd(s, mk(24));
+    assert.equal(ended?.kind, "expired");
+    assert.match(ended.reason, /24/);
+  });
+
+  it("forming candle is ignored for ending", () => {
+    const s = snap("SELL", { invalidation: 106 }, ["invalidation"]);
+    // Only one closed bar at the anchor; the second (forming) closes above
+    // invalidation but must not count yet.
+    const candles = [
+      candle(1000, 100, 101, 99, 100),
+      candle(1300, 104, 108, 103, 107), // forming
+    ];
+    assert.equal(forecastEnd(s, candles), null);
+  });
+
+  it("pre-entry wick on the entry candle does not end as target", () => {
+    // Anchor mid-candle: high 111 may predate entry; close is 107 < T1.
+    const s = snap(
+      "BUY",
+      { t1: 110, invalidation: 90 },
+      ["continuation", "invalidation"],
+      { anchor_time: 903 },
+    );
+    const candles = [
+      candle(600, 99, 100, 98, 100),
+      candle(900, 100, 111, 100, 107),
+      candle(1200, 107, 108, 106, 107), // forming
+    ];
+    assert.equal(forecastEnd(s, candles), null);
+  });
+
+  it("rejection confirmation ends the cycle so a new path can start", () => {
+    const s = snap(
+      "SELL",
+      { obstacle: 98, t1: 90, invalidation: 110 },
+      ["rejection", "continuation", "invalidation"],
+    );
+    const closeAway = 98 + EVAL.REJECTION_CLOSE_ATR * 10; // 100.5
+    const candles = [
+      candle(1000, 100, 101, 99, 100),
+      candle(1300, 100, 100, 97, closeAway),
+      candle(1600, closeAway, closeAway + 1, closeAway - 1, closeAway),
+    ];
+    const r = forecastEnd(s, candles);
+    assert.equal(r?.kind, "confirmed");
+    assert.match(r.reason, /respingere/);
+    assert.equal(r.at_time, 1300);
+  });
+
+  it("FVG retest confirmation ends the cycle", () => {
+    const s = snap(
+      "BUY",
+      { supportTop: 98, supportBottom: 94, supportCe: 96, t1: 120, invalidation: 90 },
+      ["fvg_retest", "continuation", "invalidation"],
+    );
+    const candles = [
+      candle(1000, 100, 101, 99, 100),
+      candle(1300, 100, 100, 95, 97),
+      candle(1600, 97, 98, 96, 97),
+    ];
+    const r = forecastEnd(s, candles);
+    assert.equal(r?.kind, "confirmed");
+    assert.match(r.reason, /BISI/);
   });
 });

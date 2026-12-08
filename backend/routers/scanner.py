@@ -1,8 +1,21 @@
 from fastapi import APIRouter, HTTPException, Query
 
-from modules import momentum_scanner
+from modules import entry_scanner, momentum_scanner
 
 router = APIRouter(prefix="/api/scanner", tags=["Scanner"])
+
+
+@router.get("/entries")
+def get_entry_scan():
+    """Live Sweep ENTRY_ZONE A/B snapshot (Capital CFD + HTX only)."""
+    return entry_scanner.get_snapshot()
+
+
+@router.post("/entries/run")
+def post_entry_scan():
+    """Start a live entry scan in the background (non-blocking)."""
+    return entry_scanner.start_cycle()
+
 
 
 @router.get("/momentum")

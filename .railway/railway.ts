@@ -11,8 +11,14 @@ export default defineRailway(() => {
     healthcheckTimeout: 60,
   });
 
+  const frontend = service("frontend", {
+    // Built from frontend/Dockerfile via CLI path-as-root deploys
+    healthcheck: "/",
+    healthcheckTimeout: 90,
+  });
+
   return project("MI-LAB", {
     variables: { managed: false },
-    resources: [marketInstitutionalLab],
+    resources: [marketInstitutionalLab, frontend],
   });
 });

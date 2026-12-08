@@ -14,32 +14,20 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
+from modules.scan_universe import is_live_feed
+
 logger = logging.getLogger("mil.journal")
 
 DB_PATH = Path(__file__).resolve().parent.parent / "data" / "signal_journal.db"
 
-SCAN_SYMBOLS: list[str] = [
-    "US100", "USA500", "US30", "GER40", "UK100", "FRA40",
-    "EU50", "SPA35", "ITA40", "SWI20", "JPN225", "AUS200", "HK50",
-    "EURUSD", "GBPUSD", "USDJPY", "GBPJPY", "AUDUSD", "XAUUSD",
-    "BTC.US", "ETH.US", "SOL.US", "XRP.US", "TRUMP.US",
-    "NVDA.US", "MU", "SNDK", "INTC", "CRWV", "HUT", "SPCX", "RKLB",
-    "TSLA.US", "SOFI", "ADSK.US", "XP",
-]
-SCAN_INTERVALS = ["5m", "15m", "1h"]
 OUTCOME_HORIZON_BARS = 48
 _RECORD_GRADES = {"A", "B"}
-
-_lock = threading.Lock()
-_running = False
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS signals (
@@ -89,7 +77,9 @@ def _pick_target(plan: dict[str, Any]) -> tuple[float | None, float | None]:
     return None, None
 
 
-def _record_from_payload(symbol: str, interval: str, payload: dict[str, Any]) -> int:
+def record_from_payload(symbol: str, interval: str, payload: dict[str, Any]) -> int:
+    if not is_live_feed(payload.get("data_source")):
+        return 0
     live = payload.get("live") or {}
     plan = live.get("plan")
     if live.get("state") != "ENTRY_ZONE" or not plan:
@@ -129,7 +119,7 @@ def _record_from_payload(symbol: str, interval: str, payload: dict[str, Any]) ->
         return cur.rowcount
 
 
-def _update_outcomes() -> int:
+def update_outcomes() -> int:
     from modules import sweep_reclaim
 
     with _conn() as conn:
@@ -209,37 +199,10 @@ def _resolve(sig: dict[str, Any], df: pd.DataFrame) -> tuple[str, float, str] | 
 
 
 def run_once() -> dict[str, Any]:
-    """One scan + record + outcome-update cycle. Non-reentrant."""
-    global _running
-    with _lock:
-        if _running:
-            return {"skipped": True, "reason": "already running"}
-        _running = True
-    try:
-        from modules import sweep_reclaim
+    """One live scan + record + outcome-update cycle (Scanner snapshot too)."""
+    from modules import entry_scanner
 
-        tasks = [(s, tf) for s in SCAN_SYMBOLS for tf in SCAN_INTERVALS]
-
-        def one(task: tuple[str, str]) -> int:
-            symbol, interval = task
-            try:
-                payload = sweep_reclaim.analyze(symbol, interval=interval, force=True)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("journal scan %s %s: %s", symbol, interval, exc)
-                return 0
-            return _record_from_payload(symbol, interval, payload)
-
-        recorded = 0
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            for n in pool.map(one, tasks):
-                recorded += n
-        closed = _update_outcomes()
-        summary = {"scanned": len(tasks), "recorded": recorded, "closed": closed}
-        logger.info("journal cycle: %s", summary)
-        return summary
-    finally:
-        with _lock:
-            _running = False
+    return entry_scanner.run_cycle()
 
 
 def list_signals(limit: int = 100, outcome: str | None = None) -> list[dict[str, Any]]:

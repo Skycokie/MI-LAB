@@ -13,6 +13,7 @@ Routers:
     /api/watchlist/search        Yahoo symbol autocomplete
     /api/watchlist/quotes        Batch quotes for a CFD watchlist
     /api/watchlist/signals       Absorption scan across a watchlist
+    /api/scanner/entries         Live Sweep ENTRY_ZONE scan (Capital + HTX)
     /api/scanner/momentum        US momentum scan (Yahoo delayed)
     /api/forecast/{ticker}       Kronos-mini OHLCV forecast (optional)
     /api/alerts                  Watchlist alerts + Alpaca Paper risk
@@ -61,7 +62,7 @@ logger = logging.getLogger("mil.alerts")
 
 _ALERT_POLL_SEC = float(os.getenv("ALERT_POLL_SEC", "60"))
 _SENTIMENT_POLL_SEC = float(os.getenv("SENTIMENT_POLL_SEC", "60"))
-_JOURNAL_POLL_SEC = float(os.getenv("JOURNAL_POLL_SEC", "900"))
+_JOURNAL_POLL_SEC = float(os.getenv("JOURNAL_POLL_SEC", "600"))
 
 
 async def _alerts_poller() -> None:
@@ -213,6 +214,7 @@ def root():
             "/api/watchlist/search",
             "/api/watchlist/quotes",
             "/api/watchlist/signals",
+            "/api/scanner/entries",
             "/api/scanner/momentum",
             "/api/forecast/{ticker}",
             "/api/alerts",

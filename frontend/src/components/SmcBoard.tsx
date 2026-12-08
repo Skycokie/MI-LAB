@@ -50,6 +50,8 @@ type ZoneBox = {
   borderColor: string;
   ceColor?: string;
   label?: string;
+  /** Dashed outline — used for mitigated (filled) FVGs. */
+  borderDash?: number[];
 };
 
 class SmcZonesRenderer implements IPrimitivePaneRenderer {
@@ -100,13 +102,15 @@ class SmcZonesRenderer implements IPrimitivePaneRenderer {
         context.fillRect(x1, y1, x2 - x1, boxH);
 
         context.strokeStyle = box.borderColor;
-        context.lineWidth = 1;
+        context.lineWidth = box.borderDash ? 1.5 : 1;
+        if (box.borderDash?.length) context.setLineDash(box.borderDash);
         context.beginPath();
         context.moveTo(x1, y1);
         context.lineTo(x2, y1);
         context.moveTo(x1, y2);
         context.lineTo(x2, y2);
         context.stroke();
+        if (box.borderDash?.length) context.setLineDash([]);
 
         if (box.ce != null && box.ceColor && boxH >= 6) {
           const yCe = series.priceToCoordinate(box.ce);
@@ -708,15 +712,20 @@ function SmcPriceChart({
             ? "rgba(34, 197, 94, 0.17)"
             : "rgba(239, 68, 68, 0.17)"
           : bull
-            ? "rgba(34, 197, 94, 0.05)"
-            : "rgba(239, 68, 68, 0.05)",
+            ? "rgba(34, 197, 94, 0.16)"
+            : "rgba(239, 68, 68, 0.16)",
         borderColor: isOpen
           ? bull
             ? "rgba(74, 222, 128, 0.65)"
             : "rgba(248, 113, 113, 0.65)"
-          : "rgba(113, 113, 122, 0.3)",
+          : bull
+            ? "rgba(74, 222, 128, 0.7)"
+            : "rgba(248, 113, 113, 0.7)",
+        borderDash: isOpen ? undefined : [5, 4],
         ceColor: bull ? "rgba(134, 239, 172, 0.7)" : "rgba(252, 165, 165, 0.7)",
-        label: isOpen ? `${fvg.label} ${fmt(fvg.ce, data.symbol)}` : undefined,
+        label: isOpen
+          ? `${fvg.label} ${fmt(fvg.ce, data.symbol)}`
+          : `${fvg.label} ∅`,
       });
     }
 

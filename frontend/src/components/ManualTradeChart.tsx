@@ -18,6 +18,7 @@ import {
   interpolateScenarioPath,
   intervalSeconds,
   scaleWaypoints,
+  SCENARIO_META,
   type ChosenScenario,
   type ForecastSnapshot,
   type ScenarioId,
@@ -74,8 +75,11 @@ export default function ManualTradeChart({
   const chosenKey = chosen
     ? `${chosen.id}:${chosen.confirmed}:${chosen.at_time ?? ""}`
     : "none";
+  const prevPath = forecast?.history?.[0]?.chosen_path ?? null;
+  const prevAnchor = forecast?.history?.[0]?.anchor_time ?? null;
+  const prevInterval = forecast?.history?.[0]?.interval ?? null;
   const forecastKey = forecast
-    ? `${forecast.anchor_time}|${forecast.interval}|${forecast.scenarios.map((s) => s.id).join(",")}`
+    ? `${forecast.anchor_time}|${forecast.interval}|${forecast.scenarios.map((s) => s.id).join(",")}|${prevPath?.id ?? ""}:${prevAnchor ?? ""}`
     : "none";
 
   useEffect(() => {
@@ -311,6 +315,59 @@ export default function ManualTradeChart({
 
       if (!skipAll) {
         let pathEnd: number | null = null;
+        const pathStep = intervalSeconds(viewInterval);
+
+        // Previous cycle's followed path stays thick after the move / restart.
+        if (
+          prevPath &&
+          prevAnchor != null &&
+          prevPath.waypoints.length >= 2 &&
+          prevAnchor >= first - 60
+        ) {
+          const prevScaled = scaleWaypoints(
+            prevPath.waypoints,
+            prevInterval ?? snapInterval,
+            viewInterval,
+          );
+          if (prevScaled) {
+            const prevDrawn = interpolateScenarioPath(
+              lastTime,
+              pathStep,
+              prevScaled,
+              { anchorTime: prevAnchor, candleTimes },
+            );
+            if (prevDrawn.length >= 2) {
+              const endTime = prevDrawn[prevDrawn.length - 1].time;
+              if (pathEnd == null || endTime > pathEnd) pathEnd = endTime;
+              const color = prevPath.color || SCENARIO_META[prevPath.id].color;
+              const line = chart.addSeries(LineSeries, {
+                color,
+                lineWidth: 3,
+                lineStyle: LineStyle.Solid,
+                priceLineVisible: false,
+                lastValueVisible: chosen?.id == null,
+                crosshairMarkerVisible: false,
+              });
+              line.setData(
+                prevDrawn.map((p) => ({
+                  time: p.time as UTCTimestamp,
+                  value: p.value,
+                })),
+              );
+              const end = prevDrawn[prevDrawn.length - 1];
+              createSeriesMarkers(line, [
+                {
+                  time: end.time as UTCTimestamp,
+                  position: "aboveBar",
+                  shape: "circle",
+                  color,
+                  text: `${prevPath.title.replace(/^\d+\.\s*/, "").slice(0, 14)} ✓`,
+                },
+              ]);
+            }
+          }
+        }
+
         for (const sc of forecast.scenarios) {
           if (!sc.available || !visibleIds.has(sc.id) || sc.waypoints.length < 2) {
             continue;
@@ -324,7 +381,6 @@ export default function ManualTradeChart({
             pathNote = `Timeframe ${viewInterval} e prea gros față de ancora ${snapInterval} — traiectoriile nu se pot afișa.`;
             continue;
           }
-          const pathStep = intervalSeconds(viewInterval);
           const path = interpolateScenarioPath(lastTime, pathStep, scaled, {
             anchorTime: forecast.anchor_time,
             candleTimes,
@@ -334,7 +390,11 @@ export default function ManualTradeChart({
           if (pathEnd == null || endTime > pathEnd) pathEnd = endTime;
 
           const isChosen = chosen?.id === sc.id;
-          const muted = chosen?.id != null && !isChosen;
+          // While the new forecast is still undecided, keep other paths muted so
+          // the previous thick path remains the visual focus.
+          const muted =
+            (chosen?.id != null && !isChosen) ||
+            (chosen?.id == null && !!prevPath);
           const confirmed = isChosen && !!chosen?.confirmed;
           const line = chart.addSeries(LineSeries, {
             color: muted ? hexToRgba(sc.color, 0.35) : sc.color,
@@ -354,7 +414,7 @@ export default function ManualTradeChart({
               value: p.value,
             })),
           );
-          if (isChosen || !chosen?.id) {
+          if (isChosen || (!chosen?.id && !prevPath)) {
             const end = path[path.length - 1];
             createSeriesMarkers(line, [
               {
@@ -369,8 +429,12 @@ export default function ManualTradeChart({
         }
         if (pathEnd != null) {
           let anchorIdx = 0;
+          const focusAnchor =
+            prevAnchor != null && prevAnchor < forecast.anchor_time
+              ? prevAnchor
+              : forecast.anchor_time;
           for (let i = 0; i < candleTimes.length; i++) {
-            if (candleTimes[i] <= forecast.anchor_time) anchorIdx = i;
+            if (candleTimes[i] <= focusAnchor) anchorIdx = i;
             else break;
           }
           const lastIdx = candleTimes.length - 1;
@@ -405,6 +469,9 @@ export default function ManualTradeChart({
     forecast,
     chosen,
     visibleIds,
+    prevPath,
+    prevAnchor,
+    prevInterval,
     onPathNote,
   ]);
 

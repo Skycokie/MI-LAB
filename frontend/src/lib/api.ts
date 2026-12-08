@@ -305,6 +305,37 @@ export type SearchResponse = {
   results: SearchResult[];
 };
 
+export type EntryScanHit = {
+  symbol: string;
+  interval: string;
+  side: string;
+  grade: string;
+  entry: number | null;
+  stop: number | null;
+  target: number | null;
+  target_rr: number | null;
+  price: number | null;
+  htf_trend: string | null;
+  data_source: string;
+  feed_symbol: string | null;
+  last_bar_time_ro: string | null;
+  label: string | null;
+  killzone: string | null;
+};
+
+export type EntryScanResponse = {
+  as_of: string | null;
+  as_of_unix: number | null;
+  next_due: string | null;
+  scanned: number;
+  skipped_delayed: number;
+  errors: number;
+  universe: number;
+  intervals: string[];
+  hits: EntryScanHit[];
+  running: boolean;
+};
+
 export type MomentumHit = {
   symbol: string;
   name: string | null;

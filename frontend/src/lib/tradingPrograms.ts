@@ -336,6 +336,11 @@ const PROGRAMS: Record<string, TradingProgram> = {
     session: US_RTH,
     plan: "CL: news inventory — flatten pre-API/EIA; altfel trend VWAP.",
   },
+  GASOLINE: {
+    style: "Energy · RBOB",
+    session: US_RTH,
+    plan: "XTB GASOLINE = NYMEX RBOB (RB). Corelat cu OIL; atenție la inventare EIA / sezon driving. Entry pe dig VA; invalidare dincolo de VAL/VAH.",
+  },
 };
 
 const FALLBACK: TradingProgram = {
