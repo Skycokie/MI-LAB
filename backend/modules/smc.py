@@ -164,23 +164,38 @@ def compute_smc(
         data_source = "capital_cfd"
         feed_symbol = str(capital_meta["epic"])
         proxy_note = str(capital_meta["note"])
-    # 2) Alpaca IEX ETF proxy (live during US cash hours)
+    # 2) Alpaca IEX — index ETF proxies, then plain US equities
     alpaca_pack = None
     if (
         htx_df is None
         and capital_pack is None
-        and market_data.alpaca_index_proxy(symbol)
         and market_data.alpaca_configured()
     ):
         try:
-            alpaca_pack = market_data.fetch_alpaca_index_bars(symbol, yahoo_symbol, interval)
+            if market_data.alpaca_index_proxy(symbol):
+                alpaca_pack = market_data.fetch_alpaca_index_bars(
+                    symbol, yahoo_symbol, interval
+                )
+            else:
+                lookback = {"1m": 2600, "5m": 1400, "15m": 900, "1h": 600}.get(
+                    interval, 900
+                )
+                alpaca_pack = market_data.fetch_alpaca_equity_bars(
+                    symbol, interval, lookback=lookback
+                )
         except Exception:  # noqa: BLE001 - live feed must never break SMC
             alpaca_pack = None
     if alpaca_pack is not None:
         raw_df, alpaca_meta = alpaca_pack
         # "alpaca_iex" only when the WebSocket has actually delivered bars;
         # REST-only Basic bars lag ~15 min, so label them honestly.
-        data_source = "alpaca_iex" if alpaca_meta.get("live_stream") else "alpaca_iex_rest"
+        # Plain equity REST is still IEX (not Yahoo), so keep alpaca_iex_rest.
+        if alpaca_meta.get("live_stream"):
+            data_source = "alpaca_iex"
+        elif market_data.alpaca_index_proxy(symbol):
+            data_source = "alpaca_iex_rest"
+        else:
+            data_source = "alpaca"
         feed_symbol = str(alpaca_meta["proxy_symbol"])
         proxy_note = str(alpaca_meta["note"])
     elif capital_pack is None and htx_df is None:

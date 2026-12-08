@@ -13,7 +13,7 @@ Routers:
     /api/watchlist/search        Yahoo symbol autocomplete
     /api/watchlist/quotes        Batch quotes for a CFD watchlist
     /api/watchlist/signals       Absorption scan across a watchlist
-    /api/scanner/entries         Live Sweep ENTRY_ZONE scan (Capital + HTX)
+    /api/scanner/entries         Live Sweep ENTRY_ZONE scan (Capital + HTX + Alpaca)
     /api/scanner/momentum        US momentum scan (Yahoo delayed)
     /api/forecast/{ticker}       Kronos-mini OHLCV forecast (optional)
     /api/alerts                  Watchlist alerts + Alpaca Paper risk

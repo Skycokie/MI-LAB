@@ -1,9 +1,9 @@
 """
 Live ENTRY_ZONE snapshot for the Scanner tab.
 
-Scans the global Capital + HTX universe (force=True), keeps only
-Sweep & Reclaim ENTRY_ZONE grade A/B on live feeds, and replaces the
-in-memory snapshot each cycle. Journal recording is the same cycle.
+Scans the full Capital + HTX + Alpaca US universe (force=True), keeps
+only Sweep & Reclaim ENTRY_ZONE grade A/B on live feeds, and replaces
+the in-memory snapshot each cycle. Journal recording is the same cycle.
 """
 
 from __future__ import annotations
@@ -135,7 +135,7 @@ def _publish(
 
 
 def _run_body() -> dict[str, Any]:
-    from modules import signal_journal, sweep_reclaim
+    from modules import ict_scenarios, signal_journal, sweep_reclaim
 
     symbols = scan_symbols()
     tasks = [(s, tf) for s in symbols for tf in SCAN_INTERVALS]
@@ -143,6 +143,7 @@ def _run_body() -> dict[str, Any]:
     skipped_delayed = 0
     errors = 0
     recorded = 0
+    smc_cache = ict_scenarios.SmcCycleCache()
 
     def one(task: tuple[str, str]) -> tuple[int, int, int, dict[str, Any] | None]:
         symbol, interval = task
@@ -161,6 +162,15 @@ def _run_body() -> dict[str, Any]:
             return 0, 1, 0, None
         rec = signal_journal.record_from_payload(symbol, interval, payload)
         hit = hit_from_payload(symbol, interval, payload)
+        if hit:
+            hit = ict_scenarios.enrich_hit_with_ict(hit, smc_cache)
+            if hit.get("ict_downgraded"):
+                logger.info(
+                    "entry ict downgrade %s %s: %s",
+                    symbol,
+                    interval,
+                    hit.get("ict_downgrade_reason"),
+                )
         live = (payload.get("live") or {}).get("state")
         logger.info(
             "entry %s %s source=%s state=%s hit=%s",
@@ -172,7 +182,7 @@ def _run_body() -> dict[str, Any]:
         )
         return rec, 0, 0, hit
 
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=10) as pool:
         for rec, delayed, err, hit in pool.map(one, tasks):
             recorded += rec
             skipped_delayed += delayed

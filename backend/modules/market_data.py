@@ -454,6 +454,58 @@ def _fetch_alpaca(
     return _normalize_ohlcv(df)
 
 
+def fetch_alpaca_equity_bars(
+    display: str,
+    interval: str,
+    lookback: int | None = None,
+    min_bars: int = 40,
+) -> tuple[pd.DataFrame, dict[str, Any]] | None:
+    """
+    Live Alpaca IEX US equity/ETF bars with Yahoo-style OHLCV columns.
+
+    Skips CFDs, FX and crypto (those belong to Capital / HTX). Returns
+    None so callers can fall back to Yahoo when the symbol is not a
+    plain US ticker or Alpaca has no bars.
+    """
+    if not alpaca_configured() or interval not in _ALPACA_TIMEFRAME:
+        return None
+    raw = display.upper().strip()
+    # Broker-style crypto / FX / index aliases are not Alpaca equities.
+    if (
+        "." in raw
+        or "=" in raw
+        or "/" in raw
+        or raw in _FOREX_ALIASES
+        or is_fx_pair(raw)
+        or _resolve_htx_symbol(raw)
+        or alpaca_index_proxy(raw)
+    ):
+        return None
+    # Alpaca uses BRK.B; our universe file keeps Yahoo's BRK-B.
+    alpaca_sym = raw.replace("-", ".")
+    need = int(lookback or _ALPACA_INDEX_LOOKBACK.get(interval, 900))
+    try:
+        df = _fetch_alpaca(display, interval, need, proxy_symbol=alpaca_sym)
+    except Exception:  # noqa: BLE001 - live feed must never break analysis
+        return None
+    if df is None or len(df) < min_bars:
+        return None
+    out = df.rename(
+        columns={
+            "open": "Open",
+            "high": "High",
+            "low": "Low",
+            "close": "Close",
+            "volume": "Volume",
+        }
+    )[["Open", "High", "Low", "Close", "Volume"]]
+    return out, {
+        "proxy_symbol": alpaca_sym,
+        "note": f"Alpaca IEX {alpaca_sym}",
+        "live_stream": False,
+    }
+
+
 def fetch_alpaca_index_bars(
     display: str,
     yahoo_symbol: str,

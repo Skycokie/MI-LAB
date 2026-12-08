@@ -5,23 +5,56 @@ from __future__ import annotations
 import unittest
 
 from modules import entry_scanner
-from modules.scan_universe import SCAN_SYMBOLS, is_live_feed
+from modules.scan_universe import SCAN_SYMBOLS, is_live_feed, scan_symbols
 
 
 class ScanUniverseTests(unittest.TestCase):
-    def test_global_live_names_present(self) -> None:
-        for sym in ("GER40", "EURUSD", "GASOLINE", "BTC.US", "XAUUSD", "JPN225"):
+    def test_capital_htx_and_alpaca_present(self) -> None:
+        for sym in (
+            "GER40",
+            "EURUSD",
+            "GASOLINE",
+            "BTC.US",
+            "ETH.US",
+            "XAUUSD",
+            "JPN225",
+            "ADS.DE",
+            "SAP.DE",
+            "NVDA",
+            "AAPL",
+            "SPY",
+        ):
             self.assertIn(sym, SCAN_SYMBOLS)
 
-    def test_yahoo_only_us_names_excluded(self) -> None:
-        for sym in ("NVDA.US", "MU", "SNDK", "ADSK.US", "TSLA.US", "XP"):
+    def test_covers_full_capital_and_htx_maps(self) -> None:
+        from modules.capital_data import EPIC_MAP, capital_epic
+        from modules.market_data import _HTX_BASES
+
+        symbols = set(scan_symbols())
+        epics = {capital_epic(s) for s in symbols}
+        for display, epic in EPIC_MAP.items():
+            self.assertIn(
+                epic,
+                epics,
+                msg=f"Capital epic {epic} ({display}) missing from scan universe",
+            )
+        for base in _HTX_BASES:
+            if base == "XBT":
+                continue
+            self.assertIn(f"{base}.US", symbols)
+
+    def test_yahoo_only_broker_suffix_excluded(self) -> None:
+        # Broker CFD equity aliases that are not in the Alpaca US file.
+        for sym in ("NVDA.US", "ADSK.US", "TSLA.US"):
             self.assertNotIn(sym, SCAN_SYMBOLS)
 
     def test_live_feed_gate(self) -> None:
         self.assertTrue(is_live_feed("capital_cfd"))
         self.assertTrue(is_live_feed("htx"))
+        self.assertTrue(is_live_feed("alpaca"))
+        self.assertTrue(is_live_feed("alpaca_iex"))
+        self.assertTrue(is_live_feed("alpaca_iex_rest"))
         self.assertFalse(is_live_feed("yahoo"))
-        self.assertFalse(is_live_feed("alpaca_iex"))
         self.assertFalse(is_live_feed(None))
 
 
@@ -61,6 +94,14 @@ class EntryHitTests(unittest.TestCase):
         self.assertEqual(hit["grade"], "A")
         self.assertEqual(hit["data_source"], "capital_cfd")
         self.assertEqual(hit["target_rr"], 1.5)
+
+    def test_keeps_alpaca_entry_zone(self) -> None:
+        hit = entry_scanner.hit_from_payload(
+            "NVDA", "5m", _payload(source="alpaca", state="ENTRY_ZONE", grade="B")
+        )
+        assert hit is not None
+        self.assertEqual(hit["symbol"], "NVDA")
+        self.assertEqual(hit["data_source"], "alpaca")
 
     def test_drops_yahoo_even_if_entry_zone(self) -> None:
         hit = entry_scanner.hit_from_payload(

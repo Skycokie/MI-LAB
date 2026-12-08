@@ -7,10 +7,12 @@ import {
   postJson,
   withRefresh,
   type EntryScanHit,
+  type EntryScanIctScenario,
   type EntryScanResponse,
   type MomentumHit,
   type MomentumScanResponse,
 } from "@/lib/api";
+import { SCENARIO_META } from "@/lib/positionScenarios";
 import { useLab } from "@/context/LabContext";
 
 type ScannerView = "entries" | "momentum";
@@ -37,6 +39,9 @@ function fmtPx(n: number | null | undefined): string {
 function feedLabel(source: string): string {
   if (source === "capital_cfd") return "Capital";
   if (source === "htx") return "HTX";
+  if (source === "alpaca" || source === "alpaca_iex" || source === "alpaca_iex_rest") {
+    return "Alpaca";
+  }
   return source;
 }
 
@@ -170,7 +175,7 @@ function EntriesPanel() {
             Intrări Sweep live
           </h2>
           <p className="text-xs text-zinc-500">
-            ENTRY_ZONE A/B · Capital CFD + HTX · scan la 10 min
+            ENTRY_ZONE A/B · Capital + HTX + Alpaca · Grade A = ≥3 scenarii ICT
             {snap
               ? ` · ${snap.scanned} task-uri / ${snap.universe} simboluri · ${hits.length} hit-uri`
               : ""}
@@ -211,6 +216,7 @@ function EntriesPanel() {
               <th className="px-3 py-2.5 font-medium">TF</th>
               <th className="px-3 py-2.5 font-medium">Side</th>
               <th className="px-3 py-2.5 font-medium">Grade</th>
+              <th className="px-3 py-2.5 font-medium">Scenarii</th>
               <th className="px-3 py-2.5 font-medium">Entry</th>
               <th className="px-3 py-2.5 font-medium">Stop</th>
               <th className="px-3 py-2.5 font-medium">T1</th>
@@ -224,11 +230,11 @@ function EntriesPanel() {
             {hits.length === 0 && (loading || running) && (
               <tr>
                 <td
-                  colSpan={11}
+                  colSpan={12}
                   className="px-3 py-10 text-center text-sm text-zinc-500"
                 >
                   {running
-                    ? "Scan live în curs (Capital + HTX)…"
+                    ? "Scan live în curs + scenarii ICT…"
                     : "Se încarcă snapshot-ul de intrări…"}
                 </td>
               </tr>
@@ -236,7 +242,7 @@ function EntriesPanel() {
             {hits.length === 0 && !loading && !running && (
               <tr>
                 <td
-                  colSpan={11}
+                  colSpan={12}
                   className="px-3 py-10 text-center text-sm text-zinc-500"
                 >
                   Nicio ENTRY_ZONE A/B live acum. Următorul scan automat e în
@@ -253,6 +259,53 @@ function EntriesPanel() {
             ))}
           </tbody>
         </table>
+      </div>
+    </div>
+  );
+}
+
+const SCENARIO_COLORS: Record<string, string> = {
+  continuation: SCENARIO_META.continuation.color,
+  fvg_retest: SCENARIO_META.fvg_retest.color,
+  liquidity_sweep: SCENARIO_META.liquidity_sweep.color,
+  rejection: SCENARIO_META.rejection.color,
+  invalidation: SCENARIO_META.invalidation.color,
+};
+
+function IctScenarioChips({ hit }: { hit: EntryScanHit }) {
+  const list = hit.ict_scenarios ?? [];
+  const count = hit.ict_scenario_count ?? list.filter((s) => s.available).length;
+  if (!list.length && count === 0) {
+    return <span className="text-[10px] text-zinc-600">—</span>;
+  }
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="font-mono text-[10px] text-zinc-400">{count}/5</span>
+      <div className="flex max-w-[200px] flex-wrap gap-1">
+        {list.map((s: EntryScanIctScenario) => {
+          const color = SCENARIO_COLORS[s.id] ?? "#71717a";
+          const on = s.available;
+          return (
+            <span
+              key={s.id}
+              className={`rounded border px-1 py-0.5 text-[9px] font-medium ${
+                on ? "" : "border-zinc-800 text-zinc-600 opacity-50"
+              }`}
+              style={
+                on
+                  ? {
+                      borderColor: `${color}66`,
+                      color,
+                      backgroundColor: `${color}14`,
+                    }
+                  : undefined
+              }
+              title={s.unavailable_reason ?? s.path_summary ?? s.short}
+            >
+              {s.short}
+            </span>
+          );
+        })}
       </div>
     </div>
   );
@@ -284,6 +337,17 @@ function EntryRow({
         <span className={h.grade === "A" ? "text-emerald-400" : "text-amber-400"}>
           {h.grade}
         </span>
+        {h.ict_downgraded && (
+          <p
+            className="mt-0.5 max-w-[140px] text-[9px] leading-tight text-amber-500/90"
+            title={h.ict_downgrade_reason ?? ""}
+          >
+            ICT ↓
+          </p>
+        )}
+      </td>
+      <td className="px-3 py-2.5">
+        <IctScenarioChips hit={h} />
       </td>
       <td className="px-3 py-2.5 font-mono text-zinc-200">{fmtPx(h.entry)}</td>
       <td className="px-3 py-2.5 font-mono text-zinc-400">{fmtPx(h.stop)}</td>

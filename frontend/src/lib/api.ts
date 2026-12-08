@@ -305,6 +305,17 @@ export type SearchResponse = {
   results: SearchResult[];
 };
 
+export type EntryScanIctScenario = {
+  id: string;
+  title: string;
+  short: string;
+  available: boolean;
+  unavailable_reason?: string | null;
+  structure?: string;
+  structure_score?: number;
+  path_summary?: string | null;
+};
+
 export type EntryScanHit = {
   symbol: string;
   interval: string;
@@ -321,6 +332,12 @@ export type EntryScanHit = {
   last_bar_time_ro: string | null;
   label: string | null;
   killzone: string | null;
+  ict_scenario_count?: number;
+  ict_scenario_ids?: string[];
+  ict_scenarios?: EntryScanIctScenario[];
+  ict_structure?: string | null;
+  ict_downgraded?: boolean;
+  ict_downgrade_reason?: string | null;
 };
 
 export type EntryScanResponse = {
