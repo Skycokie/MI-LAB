@@ -221,32 +221,49 @@ export default function ManualTradesBoard() {
     };
   }, [symbol, refreshKey, autoKey]);
 
+  const applyTradesResponse = useCallback((res: ManualTradesResponse) => {
+    setOpenTrades(res.open ?? []);
+    setClosedTrades(res.closed ?? []);
+  }, []);
+
   function reloadTrades() {
     return fetchJson<ManualTradesResponse>("/api/manual-trades?limit=80")
       .then((res) => {
-        setOpenTrades(res.open ?? []);
-        setClosedTrades(res.closed ?? []);
+        applyTradesResponse(res);
       })
       .catch((err: Error) => {
         setActionError(err.message);
       });
   }
 
+  // Tab Manual remounts this board — load trades on open + on global refresh;
+  // one retry covers transient 502 / race right after navigation.
   useEffect(() => {
     let cancelled = false;
-    fetchJson<ManualTradesResponse>("/api/manual-trades?limit=80")
-      .then((res) => {
-        if (cancelled) return;
-        setOpenTrades(res.open ?? []);
-        setClosedTrades(res.closed ?? []);
-      })
-      .catch((err: Error) => {
-        if (!cancelled) setActionError(err.message);
-      });
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const load = (attempt: number) => {
+      fetchJson<ManualTradesResponse>("/api/manual-trades?limit=80")
+        .then((res) => {
+          if (cancelled) return;
+          applyTradesResponse(res);
+        })
+        .catch((err: Error) => {
+          if (cancelled) return;
+          if (attempt === 0) {
+            retryTimer = setTimeout(() => load(1), 900);
+            return;
+          }
+          setActionError(err.message);
+        });
+    };
+
+    load(0);
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
     };
-  }, [refreshKey, autoKey]);
+  }, [refreshKey, autoKey, applyTradesResponse]);
 
   const closedForSymbol = useMemo(
     () => closedTrades.filter((t) => t.symbol === symbol).slice(0, 8),

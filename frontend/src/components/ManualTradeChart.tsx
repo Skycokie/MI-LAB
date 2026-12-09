@@ -356,13 +356,16 @@ export default function ManualTradeChart({
                 })),
               );
               const end = prevDrawn[prevDrawn.length - 1];
+              const prevName = prevPath.title
+                .replace(/^\d+\.\s*/, "")
+                .slice(0, 12);
               createSeriesMarkers(line, [
                 {
                   time: end.time as UTCTimestamp,
                   position: "aboveBar",
                   shape: "circle",
                   color,
-                  text: `${prevPath.title.replace(/^\d+\.\s*/, "").slice(0, 14)} ✓`,
+                  text: `Forecast ant. · ${prevName} ✓`.slice(0, 28),
                 },
               ]);
             }

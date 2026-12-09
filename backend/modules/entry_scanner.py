@@ -35,6 +35,7 @@ _snapshot: dict[str, Any] = {
     "as_of_unix": None,
     "next_due": None,
     "scanned": 0,
+    "scan_total": 0,
     "skipped_delayed": 0,
     "errors": 0,
     "universe": 0,
@@ -42,6 +43,8 @@ _snapshot: dict[str, Any] = {
     "hits": [],
     "running": False,
 }
+
+_PROGRESS_EVERY = 20
 
 
 def _iso(ts: float | None = None) -> str:
@@ -113,6 +116,7 @@ def _publish(
     *,
     hits: list[dict[str, Any]],
     scanned: int,
+    scan_total: int,
     skipped_delayed: int,
     errors: int,
     universe: int,
@@ -125,10 +129,50 @@ def _publish(
                 "as_of_unix": now,
                 "next_due": _iso(now + POLL_SEC),
                 "scanned": scanned,
+                "scan_total": scan_total,
                 "skipped_delayed": skipped_delayed,
                 "errors": errors,
                 "universe": universe,
                 "intervals": list(SCAN_INTERVALS),
+                "hits": _sort_hits(hits),
+            }
+        )
+
+
+def _begin_scan(*, universe: int, scan_total: int) -> None:
+    """Keep prior hits visible while a long cycle runs; expose progress counters."""
+    with _lock:
+        _snapshot.update(
+            {
+                "scanned": 0,
+                "scan_total": scan_total,
+                "universe": universe,
+                "skipped_delayed": 0,
+                "errors": 0,
+                "intervals": list(SCAN_INTERVALS),
+            }
+        )
+
+
+def _progress(
+    *,
+    done: int,
+    scan_total: int,
+    universe: int,
+    skipped_delayed: int,
+    errors: int,
+    hits: list[dict[str, Any]],
+) -> None:
+    if done % _PROGRESS_EVERY != 0 and done != scan_total:
+        return
+    with _lock:
+        _snapshot.update(
+            {
+                "scanned": done,
+                "scan_total": scan_total,
+                "universe": universe,
+                "skipped_delayed": skipped_delayed,
+                "errors": errors,
                 "hits": _sort_hits(hits),
             }
         )
@@ -139,10 +183,13 @@ def _run_body() -> dict[str, Any]:
 
     symbols = scan_symbols()
     tasks = [(s, tf) for s in symbols for tf in SCAN_INTERVALS]
+    total = len(tasks)
+    _begin_scan(universe=len(symbols), scan_total=total)
     hits: list[dict[str, Any]] = []
     skipped_delayed = 0
     errors = 0
     recorded = 0
+    done = 0
     smc_cache = ict_scenarios.SmcCycleCache()
 
     def one(task: tuple[str, str]) -> tuple[int, int, int, dict[str, Any] | None]:
@@ -182,6 +229,7 @@ def _run_body() -> dict[str, Any]:
         )
         return rec, 0, 0, hit
 
+    # ~1032 tasks @ 10 workers → often 15–45 min (feeds + optional ICT SMC).
     with ThreadPoolExecutor(max_workers=10) as pool:
         for rec, delayed, err, hit in pool.map(one, tasks):
             recorded += rec
@@ -189,17 +237,27 @@ def _run_body() -> dict[str, Any]:
             errors += err
             if hit:
                 hits.append(hit)
+            done += 1
+            _progress(
+                done=done,
+                scan_total=total,
+                universe=len(symbols),
+                skipped_delayed=skipped_delayed,
+                errors=errors,
+                hits=hits,
+            )
 
     closed = signal_journal.update_outcomes()
     _publish(
         hits=hits,
-        scanned=len(tasks),
+        scanned=total,
+        scan_total=total,
         skipped_delayed=skipped_delayed,
         errors=errors,
         universe=len(symbols),
     )
     summary = {
-        "scanned": len(tasks),
+        "scanned": total,
         "universe": len(symbols),
         "hits": len(hits),
         "recorded": recorded,

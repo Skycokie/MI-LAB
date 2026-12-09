@@ -345,6 +345,8 @@ export type EntryScanResponse = {
   as_of_unix: number | null;
   next_due: string | null;
   scanned: number;
+  /** Expected tasks in the current/last cycle (symbols × intervals). */
+  scan_total?: number;
   skipped_delayed: number;
   errors: number;
   universe: number;

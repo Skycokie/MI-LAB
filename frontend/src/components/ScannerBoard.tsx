@@ -158,6 +158,10 @@ function EntriesPanel() {
   }
 
   const hits = snap?.hits ?? [];
+  const scanTotal = snap?.scan_total ?? 0;
+  const scanDone = snap?.scanned ?? 0;
+  const scanPct =
+    scanTotal > 0 ? Math.min(100, Math.round((scanDone / scanTotal) * 100)) : 0;
   const asOf = snap?.as_of
     ? new Date(snap.as_of).toLocaleTimeString("ro-RO", {
         hour: "2-digit",
@@ -176,9 +180,11 @@ function EntriesPanel() {
           </h2>
           <p className="text-xs text-zinc-500">
             ENTRY_ZONE A/B · 1m/5m/15m/1h · Capital + HTX + Alpaca · Grade A = ≥3 scenarii ICT
-            {snap
-              ? ` · ${snap.scanned} task-uri / ${snap.universe} simboluri · ${hits.length} hit-uri`
-              : ""}
+            {running && scanTotal > 0
+              ? ` · progres ${scanDone}/${scanTotal} (${scanPct}%) · ~15–45 min/ciclu`
+              : snap
+                ? ` · ${snap.scanned} task-uri / ${snap.universe} simboluri · ${hits.length} hit-uri`
+                : ""}
             {asOf ? ` · last ${asOf} RO` : ""}
             {snap?.skipped_delayed
               ? ` · ${snap.skipped_delayed} delayed skip`
@@ -233,9 +239,28 @@ function EntriesPanel() {
                   colSpan={12}
                   className="px-3 py-10 text-center text-sm text-zinc-500"
                 >
-                  {running
-                    ? "Scan live în curs + scenarii ICT…"
-                    : "Se încarcă snapshot-ul de intrări…"}
+                  {running ? (
+                    <span>
+                      Scan live (1m·5m·15m·1h, scenarii ICT)…
+                      {scanTotal > 0 ? (
+                        <>
+                          {" "}
+                          <span className="font-mono text-amber-400/90">
+                            {scanDone}/{scanTotal}
+                          </span>{" "}
+                          ({scanPct}%)
+                        </>
+                      ) : (
+                        " pornire…"
+                      )}
+                      <span className="mt-2 block text-[11px] text-zinc-600">
+                        ~1032 task-uri · Capital + HTX + Alpaca · poate dura 15–45
+                        min; lași tab-ul deschis sau revii mai târziu.
+                      </span>
+                    </span>
+                  ) : (
+                    "Se încarcă snapshot-ul de intrări…"
+                  )}
                 </td>
               </tr>
             )}
