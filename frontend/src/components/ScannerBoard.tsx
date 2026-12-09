@@ -273,10 +273,20 @@ const SCENARIO_COLORS: Record<string, string> = {
 };
 
 function IctScenarioChips({ hit }: { hit: EntryScanHit }) {
-  const list = hit.ict_scenarios ?? [];
+  const legacy = (hit as EntryScanHit & { scenarios?: EntryScanIctScenario[] })
+    .scenarios;
+  const list = hit.ict_scenarios ?? legacy ?? [];
   const count = hit.ict_scenario_count ?? list.filter((s) => s.available).length;
+  const ids = hit.ict_scenario_ids ?? [];
   if (!list.length && count === 0) {
     return <span className="text-[10px] text-zinc-600">—</span>;
+  }
+  if (!list.length && count > 0 && ids.length > 0) {
+    return (
+      <span className="font-mono text-[10px] text-zinc-400" title={ids.join(", ")}>
+        {count}/5 · {ids.map((id) => SCENARIO_META[id as keyof typeof SCENARIO_META]?.short ?? id).join(" · ")}
+      </span>
+    );
   }
   return (
     <div className="flex flex-col gap-1">

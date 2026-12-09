@@ -398,7 +398,7 @@ def summarize_scenarios(scenarios: list[dict[str, Any]]) -> dict[str, Any]:
     available = [s for s in scenarios if s.get("available")]
     ids = [str(s["id"]) for s in available]
     return {
-        "scenarios": scenarios,
+        "ict_scenarios": scenarios,
         "ict_scenario_count": len(available),
         "ict_scenario_ids": ids,
     }
