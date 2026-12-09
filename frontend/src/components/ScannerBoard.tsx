@@ -175,7 +175,7 @@ function EntriesPanel() {
             Intrări Sweep live
           </h2>
           <p className="text-xs text-zinc-500">
-            ENTRY_ZONE A/B · Capital + HTX + Alpaca · Grade A = ≥3 scenarii ICT
+            ENTRY_ZONE A/B · 1m/5m/15m/1h · Capital + HTX + Alpaca · Grade A = ≥3 scenarii ICT
             {snap
               ? ` · ${snap.scanned} task-uri / ${snap.universe} simboluri · ${hits.length} hit-uri`
               : ""}

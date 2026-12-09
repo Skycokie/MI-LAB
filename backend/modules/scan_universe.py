@@ -20,7 +20,7 @@ LIVE_SOURCES = frozenset(
     }
 )
 
-SCAN_INTERVALS: list[str] = ["5m", "15m", "1h"]
+SCAN_INTERVALS: list[str] = ["1m", "5m", "15m", "1h"]
 
 _ALPACA_UNIVERSE_PATH = (
     Path(__file__).resolve().parent.parent / "data" / "scanner_universe_us.txt"
