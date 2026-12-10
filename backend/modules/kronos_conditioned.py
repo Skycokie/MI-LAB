@@ -285,8 +285,13 @@ def forecast_conditioned(
         try:
             preds_norm = fut.result(timeout=kronos_forecast._INFERENCE_TIMEOUT_SEC)
         except FuturesTimeout:
-            kronos_forecast._arm_timeout_release(fut, lock_gen)
             lock_held = False
+            kronos_forecast._arm_timeout_release(fut, lock_gen)
+            kronos_forecast._reset_infer_pool()
+            with kronos_forecast._predictor_lock:
+                kronos_forecast._predictor = None
+            kronos_forecast._release_inference(lock_gen, reason="timeout-abandon")
+            kronos_forecast.warmup_in_background()
             return {
                 "available": False,
                 "reason": "KRONOS_TIMEOUT",

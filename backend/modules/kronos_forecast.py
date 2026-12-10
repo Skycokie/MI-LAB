@@ -243,6 +243,19 @@ def _release_inference(generation: int, *, reason: str = "done") -> bool:
     return False
 
 
+def _reset_infer_pool() -> None:
+    """Abandon a hung single-worker pool so new forecasts are not queued forever."""
+    global _infer_pool
+    old = _infer_pool
+    _infer_pool = ThreadPoolExecutor(
+        max_workers=1, thread_name_prefix="kronos-infer"
+    )
+    try:
+        old.shutdown(wait=False, cancel_futures=True)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _arm_timeout_release(fut: Any, generation: int) -> None:
     """Release when the late job finishes, or force-release after grace."""
 
@@ -258,12 +271,15 @@ def _arm_timeout_release(fut: Any, generation: int) -> None:
 
     def _force() -> None:
         time.sleep(max(5.0, _LOCK_GRACE_SEC))
-        if _release_inference(generation, reason="force-grace"):
-            # Drop predictor so the next request reloads clean weights after a hang.
-            global _predictor
-            with _predictor_lock:
-                _predictor = None
-            warmup_in_background()
+        if not _release_inference(generation, reason="force-grace"):
+            return
+        # Hung torch jobs block the 1-worker pool forever — replace it and
+        # reload weights so the next request is not queued behind the zombie.
+        global _predictor
+        _reset_infer_pool()
+        with _predictor_lock:
+            _predictor = None
+        warmup_in_background()
 
     threading.Thread(
         target=_force, name="kronos-lock-grace", daemon=True
@@ -411,9 +427,16 @@ def forecast(
         try:
             pred_df = fut.result(timeout=_INFERENCE_TIMEOUT_SEC)
         except FuturesTimeout:
-            # Release when late job ends, or force after grace if it hangs.
-            _arm_timeout_release(fut, lock_gen)
+            # Abandon immediately: a hung 1-worker pool queues every later
+            # forecast behind the zombie and leaves MODEL_BUSY forever.
             lock_held = False
+            _arm_timeout_release(fut, lock_gen)
+            _reset_infer_pool()
+            with _predictor_lock:
+                global _predictor
+                _predictor = None
+            _release_inference(lock_gen, reason="timeout-abandon")
+            warmup_in_background()
             return {
                 "available": False,
                 "reason": "KRONOS_TIMEOUT",
