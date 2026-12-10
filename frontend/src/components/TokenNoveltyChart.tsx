@@ -46,12 +46,17 @@ export default function TokenNoveltyChart({
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const qs = new URLSearchParams({ interval, lookback: "256" });
-    // Ca panoul ICT: fiecare tick de 30s forțează bare live (Capital/Alpaca),
-    // nu așteaptă cache-ul. Encode-ul de tokeni e ieftin față de inferență.
-    const path = withRefresh(
-      `/api/forecast/${encodeURIComponent(symbol)}/tokens?${qs}`,
-      refreshKey + autoKey,
-    );
+    // Only force-bypass cache on the global Refresh button — never on the
+    // 30s live tick. Tokens share Kronos' inference lock; refresh=true every
+    // 30s keeps MODEL_BUSY and blocks the main forecast chart.
+    const forceThisLoad = refreshKey > forcedUpToRef.current;
+    if (forceThisLoad) forcedUpToRef.current = refreshKey;
+    const path = forceThisLoad
+      ? withRefresh(
+          `/api/forecast/${encodeURIComponent(symbol)}/tokens?${qs}`,
+          refreshKey,
+        )
+      : `/api/forecast/${encodeURIComponent(symbol)}/tokens?${qs}`;
 
     const load = (attempt: number) => {
       fetchJson<TokenSeriesResponse>(path)
@@ -60,15 +65,19 @@ export default function TokenNoveltyChart({
           if (
             isTokenSeriesUnavailable(json) &&
             (json.reason === "MODEL_LOADING" || json.reason === "MODEL_BUSY") &&
-            attempt < 6
+            attempt < 8
           ) {
             setData(json);
             setError(null);
-            retryTimer = setTimeout(() => load(attempt + 1), 5000);
+            setFetchedFor(requestKey);
+            markSynced();
+            retryTimer = setTimeout(
+              () => load(attempt + 1),
+              json.reason === "MODEL_BUSY" ? 8000 : 5000,
+            );
             return;
           }
           hasDataRef.current = !isTokenSeriesUnavailable(json);
-          forcedUpToRef.current = refreshKey;
           setData(json);
           setError(null);
           markSynced();

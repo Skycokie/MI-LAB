@@ -136,7 +136,7 @@ export default function IctForecastPanel({
       fetchJson<SmcResponse>(
         withRefresh(
           `/api/smc/${encodeURIComponent(symbol)}?interval=${tf}&bars=240&min_atr_mult=0.15`,
-          refreshKey + autoKey,
+          refreshKey,
         ),
       );
     Promise.all([loadOne("5m"), loadOne("15m"), loadOne("1h")])

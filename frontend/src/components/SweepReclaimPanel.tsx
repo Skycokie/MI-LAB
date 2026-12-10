@@ -69,9 +69,11 @@ export default function SweepReclaimPanel({ symbol, refreshKey }: Props) {
 
   useEffect(() => {
     let cancelled = false;
+    // Live tick uses cache; only the global Refresh button bypasses it.
+    // Hardcoded refresh=true + autoKey starved Capital during entry scans.
     const path = withRefresh(
-      `/api/sweep/${encodeURIComponent(symbol)}?interval=5m&bars=1000&refresh=true`,
-      refreshKey + autoKey,
+      `/api/sweep/${encodeURIComponent(symbol)}?interval=5m&bars=1000`,
+      refreshKey,
     );
     fetchJson<SweepResponse>(path)
       .then((json) => {

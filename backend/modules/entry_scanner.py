@@ -229,8 +229,9 @@ def _run_body() -> dict[str, Any]:
         )
         return rec, 0, 0, hit
 
-    # ~1032 tasks @ 10 workers → often 15–45 min (feeds + optional ICT SMC).
-    with ThreadPoolExecutor(max_workers=10) as pool:
+    # Keep workers modest on Railway hobby — 10 starved Kronos into MODEL_BUSY.
+    workers = max(2, min(int(os.getenv("ENTRY_SCAN_WORKERS", "6")), 10))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         for rec, delayed, err, hit in pool.map(one, tasks):
             recorded += rec
             skipped_delayed += delayed

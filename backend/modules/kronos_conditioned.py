@@ -263,6 +263,11 @@ def forecast_conditioned(
     x_std = np.std(x_raw, axis=0)
     x_norm = np.clip((x_raw - x_mean) / (x_std + 1e-5), -_CLIP, _CLIP)
 
+    if kronos_forecast._entry_scan_running():
+        return kronos_forecast._scanner_busy_payload(
+            display, yahoo_symbol, proxy_note
+        )
+
     if not kronos_forecast._inference_lock.acquire(blocking=False):
         return kronos_forecast._busy_payload(display, yahoo_symbol, proxy_note)
 

@@ -64,6 +64,10 @@ export default function ForecastBoard() {
       n_traj: "16",
     });
     const forceThisLoad = refreshKey > forcedUpToRef.current;
+    // Consume the forced refresh on the first attempt so 30s live ticks and
+    // MODEL_BUSY retries do not keep sending refresh=true (that starves the
+    // single Kronos lock and leaves the UI on "Loading…" forever).
+    if (forceThisLoad) forcedUpToRef.current = refreshKey;
     const path = forceThisLoad
       ? withRefresh(`/api/forecast/${encodeURIComponent(symbol)}?${qs}`, refreshKey)
       : `/api/forecast/${encodeURIComponent(symbol)}?${qs}`;
@@ -74,16 +78,27 @@ export default function ForecastBoard() {
           if (cancelled) return;
           if (
             isForecastUnavailable(json) &&
-            (json.reason === "MODEL_LOADING" || json.reason === "MODEL_BUSY") &&
-            attempt < 6
+            (json.reason === "MODEL_LOADING" ||
+              json.reason === "MODEL_BUSY" ||
+              json.reason === "SCANNER_BUSY") &&
+            attempt < 8
           ) {
             setData(json);
             setError(null);
-            retryTimer = setTimeout(() => load(attempt + 1), 5000);
+            setSyncError(null);
+            // Stop the full-screen spinner — show BUSY / LOADING card.
+            setFetchedFor(requestKey);
+            markSynced();
+            const wait =
+              json.reason === "SCANNER_BUSY"
+                ? 20_000
+                : json.reason === "MODEL_BUSY"
+                  ? 8000
+                  : 5000;
+            retryTimer = setTimeout(() => load(attempt + 1), wait);
             return;
           }
-          hasDataRef.current = true;
-          forcedUpToRef.current = refreshKey;
+          hasDataRef.current = !isForecastUnavailable(json);
           setData(json);
           setError(null);
           setSyncError(null);

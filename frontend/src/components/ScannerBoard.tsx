@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { BarChart3, Crosshair, Grid3x3, Layers, Radar } from "lucide-react";
 import {
   fetchJson,
@@ -106,17 +106,21 @@ function EntriesPanel() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [now, setNow] = useState(0);
+  const hasSnapRef = useRef(false);
 
   const load = useCallback(async () => {
     const res = await fetchJson<EntryScanResponse>("/api/scanner/entries");
     setSnap(res);
+    hasSnapRef.current = true;
     setError(null);
     setLoading(false);
   }, []);
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
+    // Keep prior hits visible while refreshing — a blank "loading" row made
+    // the cloud Scanner look empty during long entry-scan cycles.
+    if (!hasSnapRef.current) setLoading(true);
     load().catch((err: Error) => {
       if (!cancelled) {
         setError(err.message);

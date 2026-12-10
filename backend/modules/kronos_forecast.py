@@ -186,6 +186,33 @@ def _busy_payload(display: str, yahoo_symbol: str, proxy_note: str | None) -> di
     }
 
 
+def _entry_scan_running() -> bool:
+    try:
+        from modules import entry_scanner
+
+        return bool(entry_scanner.is_running())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _scanner_busy_payload(
+    display: str, yahoo_symbol: str, proxy_note: str | None
+) -> dict[str, Any]:
+    return {
+        "available": False,
+        "reason": "SCANNER_BUSY",
+        "ticker": display,
+        "yahoo_symbol": yahoo_symbol,
+        "proxy_note": proxy_note,
+        "message": (
+            "Scanul Intrări Sweep rulează pe același worker Railway — Kronos e "
+            "în pauză ca să nu rămână blocat pe MODEL_BUSY. Reîncearcă după ce "
+            "scanul termină (progresul e pe tab-ul Scanner)."
+        ),
+        "model": _MODEL_NAME,
+    }
+
+
 def _bar_unix(ts: pd.Timestamp) -> int:
     offset = ts.utcoffset().total_seconds() if ts.utcoffset() else 0
     return int(ts.timestamp() + offset)
@@ -295,6 +322,11 @@ def forecast(
     x_timestamp = pd.Series(pd.to_datetime(x_df.index))
     last_ts = x_timestamp.iloc[-1]
     y_timestamp = pd.Series(_future_index(last_ts, pred_len, minutes))
+
+    # Entry scan saturates the single Railway CPU — starting Kronos then times
+    # out and holds the lock until the late job finishes (minutes of MODEL_BUSY).
+    if _entry_scan_running():
+        return _scanner_busy_payload(display, yahoo_symbol, proxy_note)
 
     # Non-blocking: if another forecast holds the lock, return immediately so
     # Next/Railway proxies do not surface a bare "Internal Server Error".

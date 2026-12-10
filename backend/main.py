@@ -106,7 +106,8 @@ async def _sentiment_poller() -> None:
 
 async def _journal_poller() -> None:
     """Forward-test journal: scan ENTRY_ZONE A/B + resolve outcomes."""
-    await asyncio.sleep(20)
+    # Give Kronos warmup (~1–2 min) a quiet window before the 400+ task entry scan.
+    await asyncio.sleep(120)
     while True:
         try:
             result = await asyncio.to_thread(signal_journal.run_once)
