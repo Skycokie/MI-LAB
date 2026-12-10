@@ -7,6 +7,7 @@ available=false so the Lab still runs without the heavy ML stack.
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import threading
@@ -47,6 +48,12 @@ _predictor_loading = False
 # non-singleton dimension 2"). Serialize all inference through one lock.
 _inference_lock = threading.Lock()
 _infer_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kronos-infer")
+# Generation token so a hung timed-out job cannot leave MODEL_BUSY forever:
+# after grace we force-release even if the late Future never completes.
+_lock_generation = 0
+_LOCK_GRACE_SEC = float(os.getenv("KRONOS_LOCK_GRACE_SEC", "60"))
+
+logger = logging.getLogger("mil.kronos")
 
 _INTERVAL_MINUTES = {
     "1m": 1,
@@ -213,6 +220,56 @@ def _scanner_busy_payload(
     }
 
 
+def _begin_inference() -> int:
+    """Caller already holds `_inference_lock`. Returns generation for release."""
+    global _lock_generation
+    _lock_generation += 1
+    return _lock_generation
+
+
+def _release_inference(generation: int, *, reason: str = "done") -> bool:
+    """Release the lock only if this generation still owns it."""
+    global _lock_generation
+    if generation != _lock_generation:
+        return False
+    try:
+        if _inference_lock.locked():
+            _inference_lock.release()
+            if reason != "done":
+                logger.warning("Kronos inference lock released (%s)", reason)
+            return True
+    except RuntimeError:
+        return False
+    return False
+
+
+def _arm_timeout_release(fut: Any, generation: int) -> None:
+    """Release when the late job finishes, or force-release after grace."""
+
+    def _when_done(f: Any) -> None:
+        try:
+            f.result()
+        except Exception:
+            pass
+        finally:
+            _release_inference(generation, reason="late-job")
+
+    fut.add_done_callback(_when_done)
+
+    def _force() -> None:
+        time.sleep(max(5.0, _LOCK_GRACE_SEC))
+        if _release_inference(generation, reason="force-grace"):
+            # Drop predictor so the next request reloads clean weights after a hang.
+            global _predictor
+            with _predictor_lock:
+                _predictor = None
+            warmup_in_background()
+
+    threading.Thread(
+        target=_force, name="kronos-lock-grace", daemon=True
+    ).start()
+
+
 def _bar_unix(ts: pd.Timestamp) -> int:
     offset = ts.utcoffset().total_seconds() if ts.utcoffset() else 0
     return int(ts.timestamp() + offset)
@@ -333,6 +390,7 @@ def forecast(
     if not _inference_lock.acquire(blocking=False):
         return _busy_payload(display, yahoo_symbol, proxy_note)
 
+    lock_gen = _begin_inference()
     lock_held = True
     try:
         predictor = _get_predictor()
@@ -353,16 +411,8 @@ def forecast(
         try:
             pred_df = fut.result(timeout=_INFERENCE_TIMEOUT_SEC)
         except FuturesTimeout:
-            # Keep the lock until the late job finishes — Kronos is not re-entrant.
-            def _release_when_done(f: Any) -> None:
-                try:
-                    f.result()
-                except Exception:
-                    pass
-                finally:
-                    _inference_lock.release()
-
-            fut.add_done_callback(_release_when_done)
+            # Release when late job ends, or force after grace if it hangs.
+            _arm_timeout_release(fut, lock_gen)
             lock_held = False
             return {
                 "available": False,
@@ -388,7 +438,7 @@ def forecast(
         }
     finally:
         if lock_held:
-            _inference_lock.release()
+            _release_inference(lock_gen, reason="done")
 
     # Align column names for candle serialization.
     pred_out = pred_df.copy()

@@ -271,6 +271,7 @@ def forecast_conditioned(
     if not kronos_forecast._inference_lock.acquire(blocking=False):
         return kronos_forecast._busy_payload(display, yahoo_symbol, proxy_note)
 
+    lock_gen = kronos_forecast._begin_inference()
     lock_held = True
     try:
         predictor = kronos_forecast._get_predictor()
@@ -284,15 +285,7 @@ def forecast_conditioned(
         try:
             preds_norm = fut.result(timeout=kronos_forecast._INFERENCE_TIMEOUT_SEC)
         except FuturesTimeout:
-            def _release_when_done(f: Any) -> None:
-                try:
-                    f.result()
-                except Exception:
-                    pass
-                finally:
-                    kronos_forecast._inference_lock.release()
-
-            fut.add_done_callback(_release_when_done)
+            kronos_forecast._arm_timeout_release(fut, lock_gen)
             lock_held = False
             return {
                 "available": False,
@@ -318,7 +311,7 @@ def forecast_conditioned(
         }
     finally:
         if lock_held:
-            kronos_forecast._inference_lock.release()
+            kronos_forecast._release_inference(lock_gen, reason="done")
 
     # Denormalize: [N, pred_len, 6]
     preds = preds_norm * (x_std + 1e-5) + x_mean
