@@ -256,6 +256,13 @@ def _reset_infer_pool() -> None:
         pass
 
 
+def _drop_predictor() -> None:
+    """Clear loaded weights so the next request reloads cleanly after a hang."""
+    global _predictor
+    with _predictor_lock:
+        _predictor = None
+
+
 def _arm_timeout_release(fut: Any, generation: int) -> None:
     """Release when the late job finishes, or force-release after grace."""
 
@@ -275,10 +282,8 @@ def _arm_timeout_release(fut: Any, generation: int) -> None:
             return
         # Hung torch jobs block the 1-worker pool forever — replace it and
         # reload weights so the next request is not queued behind the zombie.
-        global _predictor
         _reset_infer_pool()
-        with _predictor_lock:
-            _predictor = None
+        _drop_predictor()
         warmup_in_background()
 
     threading.Thread(
@@ -432,9 +437,7 @@ def forecast(
             lock_held = False
             _arm_timeout_release(fut, lock_gen)
             _reset_infer_pool()
-            with _predictor_lock:
-                global _predictor
-                _predictor = None
+            _drop_predictor()
             _release_inference(lock_gen, reason="timeout-abandon")
             warmup_in_background()
             return {
