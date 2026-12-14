@@ -341,12 +341,18 @@ export default function ManualTradesBoard() {
     if (!ofSnap || !openHere) return null;
     const side = ofSnap.stacked_side;
     const count = ofSnap.stacked_count ?? 0;
+    const delta = ofSnap.cvd_delta;
+    const deltaTxt =
+      delta == null
+        ? ""
+        : ` · Δ${delta >= 0 ? "+" : ""}${Math.round(delta)}`;
     if (!side || count < 3) {
       return {
-        label: "OF —",
+        label: `OF —${deltaTxt}`,
         tone: "border-zinc-700 text-zinc-500",
         warn: null as string | null,
-        title: "Fără stacked ≥3 pe ultima bară (Capital CFD bid/ask)",
+        title:
+          "Fără stacked ≥3 pe ultima bară — tipic; apare OF N↑/↓ doar la ≥3 dezechilibre diagonale consecutive (Capital volume + OHLC)",
       };
     }
     const tradeBuy = openHere.side === "BUY";
@@ -354,14 +360,14 @@ export default function ManualTradesBoard() {
     const aligned = tradeBuy === stackBuy;
     const arrow = stackBuy ? "↑" : "↓";
     return {
-      label: `OF ${count}${arrow}`,
+      label: `OF ${count}${arrow}${deltaTxt}`,
       tone: aligned
         ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
         : "border-amber-500/40 bg-amber-500/10 text-amber-300",
       warn: aligned
         ? null
         : "Stack OF e contra poziției — confirmare slabă",
-      title: `Stacked ${count} ${side} · Δ ${ofSnap.cvd_delta ?? "—"} · Capital CFD bid/ask (nu agresor tick)`,
+      title: `Stacked ${count} ${side} · Δ ${delta ?? "—"} · Capital CFD (nu agresor tick)`,
     };
   }, [ofSnap, openHere]);
 

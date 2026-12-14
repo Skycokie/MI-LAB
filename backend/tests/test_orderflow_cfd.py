@@ -8,12 +8,20 @@ from modules import footprint, of_enrich, orderflow
 
 
 class AskShareTests(unittest.TestCase):
-    def test_bid_ask_mid_close(self) -> None:
-        # Close midpoint of bid/ask → 0.5
+    def test_bid_ask_mid_close_uses_ohlc(self) -> None:
+        # Capital Close is mid → fall back to OHLC range share
+        share = orderflow.ask_share_bid_ask(
+            100.05, 100.0, 100.1, open_=99.5, high=100.5, low=99.5
+        )
+        # (100.05-99.5)/(100.5-99.5) = 0.55
+        self.assertAlmostEqual(share, 0.55, places=5)
+
+    def test_bid_ask_mid_without_ohlc_is_half(self) -> None:
         share = orderflow.ask_share_bid_ask(100.05, 100.0, 100.1)
         self.assertAlmostEqual(share, 0.5, places=5)
 
     def test_bid_ask_at_ask(self) -> None:
+        # True last at ask (not mid) → full ask share
         share = orderflow.ask_share_bid_ask(100.1, 100.0, 100.1)
         self.assertAlmostEqual(share, 1.0, places=5)
 

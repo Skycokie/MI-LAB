@@ -73,10 +73,13 @@ def ask_share_bid_ask(
     low: float = 0.0,
 ) -> float:
     """
-    Capital CFD share from quote bid/ask at close.
+    Capital CFD volume share toward the ask.
 
-    ask_share = (Close − BidClose) / (AskClose − BidClose)
-    Falls back to OHLC range when spread is missing/invalid.
+    Preferred: (Close − BidClose) / spread when Close is a real last
+    inside the quote. Capital history stores Close as mid, so that
+    formula collapses to ~0.5 and kills delta/CVD — in that case use
+    the mid OHLC range share (same as Yahoo estimate, but volume still
+    comes from Capital lastTradedVolume).
     """
     spread = ask_close - bid_close
     if (
@@ -86,6 +89,10 @@ def ask_share_bid_ask(
         and np.isfinite(bid_close)
         and np.isfinite(ask_close)
     ):
+        mid = 0.5 * (bid_close + ask_close)
+        # Mid-priced close (Capital default) → OHLC fallback.
+        if abs(close - mid) <= spread * 0.05:
+            return ask_share_ohlc(open_, high, low, close)
         return float(np.clip((close - bid_close) / spread, 0.0, 1.0))
     return ask_share_ohlc(open_, high, low, close)
 
