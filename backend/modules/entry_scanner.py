@@ -179,7 +179,7 @@ def _progress(
 
 
 def _run_body() -> dict[str, Any]:
-    from modules import ict_scenarios, signal_journal, sweep_reclaim
+    from modules import ict_scenarios, of_enrich, signal_journal, sweep_reclaim
 
     symbols = scan_symbols()
     tasks = [(s, tf) for s in symbols for tf in SCAN_INTERVALS]
@@ -191,6 +191,7 @@ def _run_body() -> dict[str, Any]:
     recorded = 0
     done = 0
     smc_cache = ict_scenarios.SmcCycleCache()
+    of_cache = of_enrich.OfCycleCache()
 
     def one(task: tuple[str, str]) -> tuple[int, int, int, dict[str, Any] | None]:
         symbol, interval = task
@@ -218,6 +219,7 @@ def _run_body() -> dict[str, Any]:
                     interval,
                     hit.get("ict_downgrade_reason"),
                 )
+            hit = of_enrich.enrich_hit_with_of(hit, of_cache)
         live = (payload.get("live") or {}).get("state")
         logger.info(
             "entry %s %s source=%s state=%s hit=%s",

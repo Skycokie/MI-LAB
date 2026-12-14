@@ -206,6 +206,7 @@ export type FootprintLevel = {
   ask: number;
   buying_imbalance: boolean;
   selling_imbalance: boolean;
+  stacked?: boolean;
 };
 
 export type FootprintCandle = {
@@ -219,17 +220,25 @@ export type FootprintCandle = {
   poc: number | null;
   buying_imbalances: number;
   selling_imbalances: number;
+  stacked_side?: "BUY" | "SELL" | null;
+  stacked_count?: number;
   levels: FootprintLevel[];
 };
 
 export type FootprintResponse = {
   symbol: string;
   yahoo_symbol: string;
+  feed_symbol?: string | null;
   proxy_note: string | null;
   interval: string;
   tick_size: number;
   imbalance_ratio: number;
   estimated: boolean;
+  data_source?: string;
+  cvd?: number;
+  cvd_delta?: number;
+  stacked_side?: "BUY" | "SELL" | null;
+  stacked_count?: number;
   candles: FootprintCandle[];
 };
 
@@ -338,6 +347,14 @@ export type EntryScanHit = {
   ict_structure?: string | null;
   ict_downgraded?: boolean;
   ict_downgrade_reason?: string | null;
+  /** Capital CFD order-flow only (stacked diagonal imbalance). */
+  of_stacked_side?: "BUY" | "SELL" | null;
+  of_stacked_count?: number;
+  of_delta?: number | null;
+  of_cvd?: number | null;
+  of_aligned?: boolean | null;
+  of_data_source?: string | null;
+  of_estimated?: boolean | null;
 };
 
 export type EntryScanResponse = {

@@ -6,6 +6,7 @@ import {
   postJson,
   putJson,
   withRefresh,
+  type FootprintResponse,
   type ManualTrade,
   type ManualTradesResponse,
   type QuoteRow,
@@ -124,6 +125,7 @@ export default function ManualTradesBoard() {
     () => new Set(ALL_SCENARIO_IDS),
   );
   const [pathNote, setPathNote] = useState<string | null>(null);
+  const [ofSnap, setOfSnap] = useState<FootprintResponse | null>(null);
   const [savingForecast, setSavingForecast] = useState(false);
   const forecastSaveRef = useRef<number | null>(null);
   /** Dedup auto-restart: `${tradeId}:${anchor_time}` of the forecast being replaced. */
@@ -296,6 +298,72 @@ export default function ManualTradesBoard() {
     smcViewKey === viewKey &&
     (smc.symbol || "").toUpperCase() === symbol &&
     smc.interval === interval;
+
+  const isCapitalCfd = useMemo(() => {
+    const q = (quote?.source || "").toLowerCase();
+    const s = (smc?.data_source || "").toLowerCase();
+    return q.includes("capital") || s === "capital_cfd";
+  }, [quote?.source, smc?.data_source]);
+
+  // Order-flow badge: Capital CFD only (bid/ask quote split, not tape).
+  useEffect(() => {
+    if (!openHere || !isCapitalCfd) {
+      setOfSnap(null);
+      return;
+    }
+    let cancelled = false;
+    const fpInterval =
+      interval === "1m" || interval === "5m" || interval === "15m"
+        ? interval
+        : "15m";
+    const path = withRefresh(
+      `/api/footprint/${encodeURIComponent(symbol)}?interval=${encodeURIComponent(fpInterval)}&candles=12&imbalance_ratio=3`,
+      refreshKey,
+    );
+    fetchJson<FootprintResponse>(path)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.data_source === "capital_cfd" && !res.estimated) {
+          setOfSnap(res);
+        } else {
+          setOfSnap(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setOfSnap(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [openHere, isCapitalCfd, symbol, interval, refreshKey, autoKey]);
+
+  const ofBadge = useMemo(() => {
+    if (!ofSnap || !openHere) return null;
+    const side = ofSnap.stacked_side;
+    const count = ofSnap.stacked_count ?? 0;
+    if (!side || count < 3) {
+      return {
+        label: "OF —",
+        tone: "border-zinc-700 text-zinc-500",
+        warn: null as string | null,
+        title: "Fără stacked ≥3 pe ultima bară (Capital CFD bid/ask)",
+      };
+    }
+    const tradeBuy = openHere.side === "BUY";
+    const stackBuy = side === "BUY";
+    const aligned = tradeBuy === stackBuy;
+    const arrow = stackBuy ? "↑" : "↓";
+    return {
+      label: `OF ${count}${arrow}`,
+      tone: aligned
+        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+        : "border-amber-500/40 bg-amber-500/10 text-amber-300",
+      warn: aligned
+        ? null
+        : "Stack OF e contra poziției — confirmare slabă",
+      title: `Stacked ${count} ${side} · Δ ${ofSnap.cvd_delta ?? "—"} · Capital CFD bid/ask (nu agresor tick)`,
+    };
+  }, [ofSnap, openHere]);
 
   const persistForecast = useCallback(
     async (
@@ -697,6 +765,26 @@ export default function ManualTradesBoard() {
           {forecast?.interval}). Pornirea automată a următorului forecast rulează
           doar pe {forecast?.interval}.
         </p>
+      )}
+
+      {openHere && ofBadge && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[10px] uppercase tracking-wider text-zinc-600">
+            Orderflow
+          </span>
+          <span
+            className={`rounded border px-2.5 py-1 font-mono text-[11px] font-medium ${ofBadge.tone}`}
+            title={ofBadge.title}
+          >
+            {ofBadge.label}
+          </span>
+          {ofBadge.warn && (
+            <span className="text-[11px] text-amber-400/90">{ofBadge.warn}</span>
+          )}
+          <span className="text-[10px] text-zinc-600">
+            Capital CFD bid/ask · nu agresor tick
+          </span>
+        </div>
       )}
 
       {openHere && scenarios.length > 0 && (

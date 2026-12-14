@@ -144,7 +144,11 @@ export default function FootprintAlphaChart({
       </h2>
       <p className="text-xs text-zinc-500">
         {data
-          ? `${data.yahoo_symbol} · ${data.interval} · tick ${data.tick_size} · ratio ${data.imbalance_ratio}x · estimated order flow${data.proxy_note ? ` · ${data.proxy_note}` : ""}`
+          ? `${data.feed_symbol ?? data.yahoo_symbol} · ${data.interval} · tick ${data.tick_size} · ratio ${data.imbalance_ratio}x · ${
+              data.estimated || data.data_source !== "capital_cfd"
+                ? "estimated Yahoo OHLC"
+                : "Capital CFD bid/ask (nu agresor tick)"
+            }${data.proxy_note ? ` · ${data.proxy_note}` : ""}`
           : `${chartInterval} candles`}
       </p>
     </div>
@@ -206,13 +210,46 @@ export default function FootprintAlphaChart({
             onChange={setChartInterval}
           />
           <div className="flex flex-wrap gap-3 text-[11px] text-zinc-500">
-            <LegendSwatch color="#ef4444" label="Bid (sell aggressor)" />
-            <LegendSwatch color="#22c55e" label="Ask (buy aggressor)" />
+            <LegendSwatch color="#ef4444" label="Bid (sell)" />
+            <LegendSwatch color="#22c55e" label="Ask (buy)" />
             <LegendSwatch color="#f97316" label="Buying imbalance" bright />
             <LegendSwatch color="#e11d48" label="Selling imbalance" bright />
+            <LegendSwatch color="#a78bfa" label="Stacked ≥3" bright />
           </div>
         </div>
       </div>
+
+      {data && (
+        <div className="flex flex-wrap gap-3 text-[11px] text-zinc-400">
+          <span className="font-mono">
+            CVD {data.cvd != null ? data.cvd.toFixed(0) : "—"}
+          </span>
+          <span
+            className={`font-mono ${
+              (data.cvd_delta ?? 0) >= 0 ? "text-emerald-400" : "text-red-400"
+            }`}
+          >
+            Δ last{" "}
+            {data.cvd_delta != null
+              ? `${data.cvd_delta >= 0 ? "+" : ""}${data.cvd_delta.toFixed(0)}`
+              : "—"}
+          </span>
+          {data.stacked_side && (data.stacked_count ?? 0) >= 3 ? (
+            <span
+              className={`rounded border px-1.5 py-0.5 font-medium ${
+                data.stacked_side === "BUY"
+                  ? "border-orange-500/40 text-orange-300"
+                  : "border-rose-500/40 text-rose-300"
+              }`}
+            >
+              Stack {data.stacked_count}
+              {data.stacked_side === "BUY" ? "↑" : "↓"}
+            </span>
+          ) : (
+            <span className="text-zinc-600">No stack ≥3</span>
+          )}
+        </div>
+      )}
 
       {absWarning && (
         <p className="text-[11px] text-amber-500/80">
@@ -266,10 +303,11 @@ export default function FootprintAlphaChart({
       </div>
 
       <p className="text-xs text-zinc-500">
-        Diagonal imbalance: Ask at P vs Bid at P−1 tick. Bright cells mark
-        institutional aggression (≥{data.imbalance_ratio}×). Green/red dots
-        mark absorption (effort vs result) on the same {data.interval} candles.
-        Delta and bid/ask are estimated from 1m OHLC — not live tick data.
+        Diagonal imbalance: Ask at P vs Bid at P−1 tick (≥{data.imbalance_ratio}
+        ×). Purple outline = stacked ≥3 consecutive. CVD = sum of bar deltas.
+        {data.estimated || data.data_source !== "capital_cfd"
+          ? " Bid/ask split estimated from Yahoo 1m OHLC — not aggressor tape."
+          : " Bid/ask split from Capital CFD quote (BidClose/AskClose) — not aggressor tape."}
       </p>
     </div>
   );
@@ -342,6 +380,8 @@ function FootprintCandleColumn({
           : "rgba(34,197,94,0.18)";
         const bidFg = lvl.selling_imbalance ? "#fff" : "#fca5a5";
         const askFg = lvl.buying_imbalance ? "#fff" : "#86efac";
+        const stackStroke = lvl.stacked ? "#a78bfa" : isPoc ? "#f59e0b" : "transparent";
+        const stackW = lvl.stacked ? 1.5 : isPoc ? 1.5 : 0;
 
         return (
           <g key={`${candle.time}-${lvl.price}`}>
@@ -351,8 +391,8 @@ function FootprintCandleColumn({
               width={half - 1}
               height={CELL_H - 2}
               fill={bidBg}
-              stroke={isPoc ? "#f59e0b" : "transparent"}
-              strokeWidth={isPoc ? 1.5 : 0}
+              stroke={stackStroke}
+              strokeWidth={stackW}
             />
             <text
               x={midX - half / 2 - 0.5}
@@ -371,8 +411,8 @@ function FootprintCandleColumn({
               width={half - 1}
               height={CELL_H - 2}
               fill={askBg}
-              stroke={isPoc ? "#f59e0b" : "transparent"}
-              strokeWidth={isPoc ? 1.5 : 0}
+              stroke={stackStroke}
+              strokeWidth={stackW}
             />
             <text
               x={midX + half / 2 + 0.5}

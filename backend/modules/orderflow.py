@@ -1,16 +1,12 @@
 """
-Estimated order-flow from Yahoo Finance 1-minute bars.
+Order-flow from 1-minute bars.
 
-Yahoo does not expose aggressor side, so we approximate:
-  ask_share = (close - low) / (high - low)   # 0.5 when high == low
-  ask_volume = volume * ask_share
-  bid_volume = volume * (1 - ask_share)
+Capital CFD: uses BidClose/AskClose to split lastTradedVolume (live quote
+side, not aggressor tape). Yahoo: approximates ask_share from OHLC range.
 
 Each 1m bar's volume is spread across the price levels between its
 low and high. Bars are then aggregated into 5m / 15m candles so that
-diagonal footprint imbalances stay meaningful (mixing bars with
-different directions prevents every cell from collapsing to the
-same ask/bid ratio).
+diagonal footprint imbalances stay meaningful.
 """
 
 from __future__ import annotations
@@ -19,7 +15,6 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-import yfinance as yf
 
 from modules.volume_profile import (
     ensure_positive_volume,
@@ -59,7 +54,8 @@ def nice_tick_size(price_range: float, target_levels: int = 60) -> float:
     return float(nice * magnitude)
 
 
-def _ask_share(open_: float, high: float, low: float, close: float) -> float:
+def ask_share_ohlc(open_: float, high: float, low: float, close: float) -> float:
+    """Yahoo-style share: where close sits in the bar range."""
     span = high - low
     if span <= 0 or not np.isfinite(span):
         return 0.5
@@ -67,8 +63,39 @@ def _ask_share(open_: float, high: float, low: float, close: float) -> float:
     return float(np.clip(share, 0.0, 1.0))
 
 
+def ask_share_bid_ask(
+    close: float,
+    bid_close: float,
+    ask_close: float,
+    *,
+    open_: float = 0.0,
+    high: float = 0.0,
+    low: float = 0.0,
+) -> float:
+    """
+    Capital CFD share from quote bid/ask at close.
+
+    ask_share = (Close − BidClose) / (AskClose − BidClose)
+    Falls back to OHLC range when spread is missing/invalid.
+    """
+    spread = ask_close - bid_close
+    if (
+        np.isfinite(spread)
+        and spread > 0
+        and np.isfinite(close)
+        and np.isfinite(bid_close)
+        and np.isfinite(ask_close)
+    ):
+        return float(np.clip((close - bid_close) / spread, 0.0, 1.0))
+    return ask_share_ohlc(open_, high, low, close)
+
+
+# Back-compat alias used by older tests / callers.
+_ask_share = ask_share_ohlc
+
+
 def fetch_1m_bars(symbol: str, period: str = "7d") -> tuple[pd.DataFrame, str, str | None]:
-    """Download 1-minute bars; drop zero-volume rows."""
+    """Download Yahoo 1-minute bars; drop zero-volume rows."""
     df, yahoo_symbol, proxy_note = fetch_intraday(symbol, "1m", period)
     if "Volume" not in df.columns:
         raise ValueError(f"No Volume column for '{yahoo_symbol}'.")
@@ -89,18 +116,61 @@ def fetch_1m_bars(symbol: str, period: str = "7d") -> tuple[pd.DataFrame, str, s
     return working[["open", "high", "low", "close", "volume"]], yahoo_symbol, proxy_note
 
 
+def fetch_capital_1m_bars(
+    symbol: str,
+) -> tuple[pd.DataFrame, str, str | None] | None:
+    """
+    Capital CFD 1m mid + BidClose/AskClose. Returns None so callers fall
+    back to Yahoo when the epic is missing or the feed fails.
+    """
+    from modules import capital_data
+
+    if not capital_data.capital_configured():
+        return None
+    if not capital_data.capital_epic(symbol):
+        return None
+    pack = capital_data.fetch_capital_bars(symbol, "1m")
+    if pack is None:
+        return None
+    df, meta = pack
+    if "Volume" not in df.columns or len(df) < 32:
+        return None
+    working, synthetic_vol = ensure_positive_volume(df)
+    cols = {
+        "Open": "open",
+        "High": "high",
+        "Low": "low",
+        "Close": "close",
+        "Volume": "volume",
+    }
+    out = working.rename(columns=cols)
+    keep = ["open", "high", "low", "close", "volume"]
+    for src, dst in (
+        ("BidClose", "bid_close"),
+        ("AskClose", "ask_close"),
+    ):
+        if src in working.columns:
+            out[dst] = working[src].astype(float)
+            keep.append(dst)
+    note = str(meta.get("note") or "Capital.com CFD bid/ask")
+    if synthetic_vol:
+        note = f"{note}; synthetic range-volume"
+    epic = str(meta.get("epic") or capital_data.capital_epic(symbol) or symbol)
+    return out[keep], epic, note
+
+
 def estimate_level_volumes(
     bars: pd.DataFrame, tick_size: float
 ) -> list[dict[str, Any]]:
     """
     Expand each 1m bar into per-level bid/ask volume contributions.
 
-    Returns a list of dicts with keys: time, price, bid, ask, open, high,
-    low, close, volume (bar totals repeated per level for aggregation).
+    Uses BidClose/AskClose when present (Capital); else OHLC range share.
     """
     if tick_size <= 0:
         raise ValueError("tick_size must be positive.")
 
+    has_ba = "bid_close" in bars.columns and "ask_close" in bars.columns
     rows: list[dict[str, Any]] = []
     for ts, bar in bars.iterrows():
         o = float(bar["open"])
@@ -111,14 +181,22 @@ def estimate_level_volumes(
         if vol <= 0 or not np.isfinite(vol):
             continue
 
-        share = _ask_share(o, h, l, c)
+        if has_ba:
+            share = ask_share_bid_ask(
+                c,
+                float(bar["bid_close"]),
+                float(bar["ask_close"]),
+                open_=o,
+                high=h,
+                low=l,
+            )
+        else:
+            share = ask_share_ohlc(o, h, l, c)
         ask_vol = vol * share
         bid_vol = vol * (1.0 - share)
 
-        # Inclusive grid of levels touched by this bar.
         low_tick = np.floor(l / tick_size) * tick_size
         high_tick = np.ceil(h / tick_size) * tick_size
-        # Guard against float drift that would create empty grids.
         if high_tick < low_tick:
             high_tick = low_tick
         levels = np.round(
@@ -166,12 +244,10 @@ def aggregate_candles(
 
     minutes = INTERVAL_MINUTES[interval]
     df = pd.DataFrame(level_rows)
-    # Bucket by exchange-local timestamp (already shifted).
     df["bucket"] = (df["time"] // (minutes * 60)) * (minutes * 60)
 
     candles: list[dict[str, Any]] = []
     for bucket, group in df.groupby("bucket", sort=True):
-        # OHLC from the unique 1m bars inside the bucket (not from levels).
         bar_keys = group.drop_duplicates(subset=["ts"]).sort_values("ts")
         o = float(bar_keys["open"].iloc[0])
         h = float(bar_keys["high"].max())
@@ -219,14 +295,24 @@ def build_orderflow(
     """
     Full pipeline: 1m download → estimate levels → aggregate candles.
 
-    Returns yahoo_symbol, proxy_note, tick_size, estimated=True, candles.
+    Capital CFD first (bid/ask quote split); Yahoo OHLC estimate otherwise.
     """
-    bars, yahoo_symbol, proxy_note = fetch_1m_bars(symbol, period=period)
+    display = symbol.upper().strip()
+    capital_pack = fetch_capital_1m_bars(display)
+    if capital_pack is not None:
+        bars, feed_symbol, proxy_note = capital_pack
+        estimated = False
+        data_source = "capital_cfd"
+        yahoo_symbol = feed_symbol
+    else:
+        bars, yahoo_symbol, proxy_note = fetch_1m_bars(display, period=period)
+        estimated = True
+        data_source = "yahoo"
+        feed_symbol = yahoo_symbol
 
     if tick_size is None:
-        pair = fx_pair(symbol)
+        pair = fx_pair(display)
         if pair:
-            # One pip per row keeps FX footprint cells readable.
             tick_size = fx_pip(pair)
         else:
             span = float(bars["high"].max() - bars["low"].min())
@@ -236,11 +322,13 @@ def build_orderflow(
     candles_df = aggregate_candles(level_rows, interval=interval)
 
     return {
-        "symbol": symbol.upper().strip(),
+        "symbol": display,
         "yahoo_symbol": yahoo_symbol,
+        "feed_symbol": feed_symbol,
         "proxy_note": proxy_note,
         "interval": interval,
         "tick_size": tick_size,
-        "estimated": True,
+        "estimated": estimated,
+        "data_source": data_source,
         "candles": candles_df.to_dict(orient="records"),
     }

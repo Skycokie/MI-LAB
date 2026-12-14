@@ -359,6 +359,10 @@ def fetch_capital_bars(
             lo, c = _mid(row.get("lowPrice")), _mid(row.get("closePrice"))
             if not all(pd.notna(v) and v > 0 for v in (o, h, lo, c)):
                 continue
+            o_b, o_a = _bid_ask(row.get("openPrice"))
+            h_b, h_a = _bid_ask(row.get("highPrice"))
+            l_b, l_a = _bid_ask(row.get("lowPrice"))
+            c_b, c_a = _bid_ask(row.get("closePrice"))
             index.append(ts)
             records.append(
                 {
@@ -366,6 +370,14 @@ def fetch_capital_bars(
                     "High": h,
                     "Low": lo,
                     "Close": c,
+                    "BidOpen": o_b,
+                    "AskOpen": o_a,
+                    "BidHigh": h_b,
+                    "AskHigh": h_a,
+                    "BidLow": l_b,
+                    "AskLow": l_a,
+                    "BidClose": c_b,
+                    "AskClose": c_a,
                     "Volume": float(row.get("lastTradedVolume") or 0),
                 }
             )
@@ -377,7 +389,10 @@ def fetch_capital_bars(
     df = df[~df.index.duplicated(keep="last")].sort_index()
     meta: dict[str, Any] = {
         "epic": epic,
-        "note": f"Capital.com CFD live {display.upper().strip()}->{epic} (mid price, read-only)",
+        "note": (
+            f"Capital.com CFD live {display.upper().strip()}->{epic} "
+            "(mid + bid/ask, read-only)"
+        ),
     }
     return df, meta
 

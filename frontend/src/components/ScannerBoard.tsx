@@ -227,6 +227,7 @@ function EntriesPanel() {
               <th className="px-3 py-2.5 font-medium">Side</th>
               <th className="px-3 py-2.5 font-medium">Grade</th>
               <th className="px-3 py-2.5 font-medium">Scenarii</th>
+              <th className="px-3 py-2.5 font-medium">OF</th>
               <th className="px-3 py-2.5 font-medium">Entry</th>
               <th className="px-3 py-2.5 font-medium">Stop</th>
               <th className="px-3 py-2.5 font-medium">T1</th>
@@ -240,7 +241,7 @@ function EntriesPanel() {
             {hits.length === 0 && (loading || running) && (
               <tr>
                 <td
-                  colSpan={12}
+                  colSpan={13}
                   className="px-3 py-10 text-center text-sm text-zinc-500"
                 >
                   {running ? (
@@ -271,7 +272,7 @@ function EntriesPanel() {
             {hits.length === 0 && !loading && !running && (
               <tr>
                 <td
-                  colSpan={12}
+                  colSpan={13}
                   className="px-3 py-10 text-center text-sm text-zinc-500"
                 >
                   Nicio ENTRY_ZONE A/B live acum. Următorul scan automat e în
@@ -300,6 +301,41 @@ const SCENARIO_COLORS: Record<string, string> = {
   rejection: SCENARIO_META.rejection.color,
   invalidation: SCENARIO_META.invalidation.color,
 };
+
+function OfChip({ hit }: { hit: EntryScanHit }) {
+  const side = hit.of_stacked_side;
+  const count = hit.of_stacked_count ?? 0;
+  if (!side || count < 3) {
+    return <span className="text-[10px] text-zinc-600">—</span>;
+  }
+  const arrow = side === "BUY" ? "↑" : "↓";
+  const aligned = hit.of_aligned;
+  const tone =
+    aligned === true
+      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+      : aligned === false
+        ? "border-zinc-600 bg-zinc-900 text-zinc-500"
+        : side === "BUY"
+          ? "border-orange-500/40 bg-orange-500/10 text-orange-300"
+          : "border-rose-500/40 bg-rose-500/10 text-rose-300";
+  const title = [
+    `Stacked ${count} ${side}`,
+    hit.of_delta != null ? `Δ ${hit.of_delta}` : null,
+    aligned === true ? "aligned cu side" : aligned === false ? "contra side" : null,
+    "Capital CFD bid/ask",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <span
+      className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium ${tone}`}
+      title={title}
+    >
+      OF {count}
+      {arrow}
+    </span>
+  );
+}
 
 function IctScenarioChips({ hit }: { hit: EntryScanHit }) {
   const legacy = (hit as EntryScanHit & { scenarios?: EntryScanIctScenario[] })
@@ -387,6 +423,9 @@ function EntryRow({
       </td>
       <td className="px-3 py-2.5">
         <IctScenarioChips hit={h} />
+      </td>
+      <td className="px-3 py-2.5">
+        <OfChip hit={h} />
       </td>
       <td className="px-3 py-2.5 font-mono text-zinc-200">{fmtPx(h.entry)}</td>
       <td className="px-3 py-2.5 font-mono text-zinc-400">{fmtPx(h.stop)}</td>

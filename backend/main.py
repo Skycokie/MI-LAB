@@ -9,7 +9,7 @@ Routers:
     /api/cot/{currency}          CFTC COT via Socrata (EUR, GBP, JPY, CAD, AUD, ...)
     /api/volume-profile/{ticker} Volume Profile (POC / VAH / VAL)
     /api/absorption/{ticker}     Institutional absorption (effort vs result)
-    /api/footprint/{ticker}      Estimated footprint imbalances
+    /api/footprint/{ticker}      Footprint imbalances (Capital CFD bid/ask or Yahoo estimate)
     /api/watchlist/search        Yahoo symbol autocomplete
     /api/watchlist/quotes        Batch quotes for a CFD watchlist
     /api/watchlist/signals       Absorption scan across a watchlist
@@ -236,9 +236,9 @@ def root():
 
 
 @app.get("/api/cvd/{symbol}", tags=["CVD"])
-def get_cvd(symbol: str):
-    """CVD placeholder - Phase 2."""
+def get_cvd(symbol: str, interval: str = "5m"):
+    """Cumulative volume delta from orderflow candles (Capital bid/ask or Yahoo estimate)."""
     try:
-        return cvd.compute_cvd(symbol)
-    except NotImplementedError as exc:
-        raise HTTPException(status_code=501, detail=str(exc)) from exc
+        return cvd.compute_cvd(symbol, interval=interval)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
