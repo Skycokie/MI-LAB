@@ -229,6 +229,7 @@ def root():
             "/api/journal/stats",
             "/api/journal/alerts",
             "/api/research/verdicts",
+            "/api/research/brief",
             "/api/manual-trades",
             "/api/manual-trades/open",
         ],

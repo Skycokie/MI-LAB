@@ -1,6 +1,6 @@
 from typing import Any
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 
 from modules import signal_journal
 
@@ -85,3 +85,24 @@ _VERDICTS: list[dict[str, Any]] = [
 @router.get("/api/research/verdicts")
 def get_research_verdicts() -> dict[str, Any]:
     return {"count": len(_VERDICTS), "items": _VERDICTS}
+
+
+@router.post("/api/research/brief")
+def post_research_brief(body: dict[str, Any]) -> dict[str, Any]:
+    """
+    On-demand brief for one Scanner/Manual hit (not part of entry scan).
+
+    Body: hit fields (symbol, interval, side, grade, ict_*, of_*) + optional force.
+    """
+    from modules import research_brief
+
+    hit = dict(body.get("hit") or body)
+    force = bool(body.get("force") or False)
+    if not str(hit.get("symbol") or "").strip():
+        raise HTTPException(status_code=400, detail="symbol is required")
+    try:
+        return research_brief.build_brief(hit, force=force)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc)) from exc

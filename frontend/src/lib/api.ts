@@ -948,6 +948,33 @@ export type ResearchVerdict = {
   report: string;
 };
 
+/** On-demand Scanner/Manual brief (not part of entry scan cycle). */
+export type ResearchBrief = {
+  symbol: string;
+  interval: string;
+  side: string;
+  as_of: string;
+  stance: "CONFIRM" | "CAUTION" | "CONTRA" | string;
+  score: number;
+  summary: string;
+  bullets: string[];
+  sentiment?: {
+    long_pct?: number;
+    short_pct?: number;
+    crowd?: string;
+    available?: boolean;
+  } | null;
+  news?: Array<{
+    title?: string;
+    source?: string | null;
+    sentiment?: string | null;
+    url?: string | null;
+  }>;
+  source: "local" | "openai" | string;
+  disclaimer?: string;
+  cached?: boolean;
+};
+
 export type SweepPlan = {
   side: "LONG" | "SHORT" | string;
   entry: number;

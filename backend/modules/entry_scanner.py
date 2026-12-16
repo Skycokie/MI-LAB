@@ -4,6 +4,10 @@ Live ENTRY_ZONE snapshot for the Scanner tab.
 Scans the full Capital + HTX + Alpaca US universe (force=True), keeps
 only Sweep & Reclaim ENTRY_ZONE grade A/B on live feeds, and replaces
 the in-memory snapshot each cycle. Journal recording is the same cycle.
+
+Scope note: LLM / TradingAgents research is intentionally NOT part of
+this cycle (latency + API cost on ~1000 tasks). Use on-demand
+POST /api/research/brief from a selected hit instead.
 """
 
 from __future__ import annotations

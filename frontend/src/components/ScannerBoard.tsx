@@ -11,6 +11,7 @@ import {
   type EntryScanResponse,
   type MomentumHit,
   type MomentumScanResponse,
+  type ResearchBrief,
 } from "@/lib/api";
 import { SCENARIO_META } from "@/lib/positionScenarios";
 import { useLab } from "@/context/LabContext";
@@ -234,6 +235,7 @@ function EntriesPanel() {
               <th className="px-3 py-2.5 font-medium">RR</th>
               <th className="px-3 py-2.5 font-medium">Live</th>
               <th className="px-3 py-2.5 font-medium">Last bar</th>
+              <th className="px-3 py-2.5 font-medium">Brief</th>
               <th className="px-3 py-2.5 font-medium">Open</th>
             </tr>
           </thead>
@@ -241,7 +243,7 @@ function EntriesPanel() {
             {hits.length === 0 && (loading || running) && (
               <tr>
                 <td
-                  colSpan={13}
+                  colSpan={14}
                   className="px-3 py-10 text-center text-sm text-zinc-500"
                 >
                   {running ? (
@@ -272,7 +274,7 @@ function EntriesPanel() {
             {hits.length === 0 && !loading && !running && (
               <tr>
                 <td
-                  colSpan={13}
+                  colSpan={14}
                   className="px-3 py-10 text-center text-sm text-zinc-500"
                 >
                   Nicio ENTRY_ZONE A/B live acum. Următorul scan automat e în
@@ -386,6 +388,12 @@ function IctScenarioChips({ hit }: { hit: EntryScanHit }) {
   );
 }
 
+function stanceTone(stance: string): string {
+  if (stance === "CONFIRM") return "text-emerald-300 border-emerald-500/40 bg-emerald-500/10";
+  if (stance === "CONTRA") return "text-red-300 border-red-500/40 bg-red-500/10";
+  return "text-amber-300 border-amber-500/40 bg-amber-500/10";
+}
+
 function EntryRow({
   hit: h,
   onSmc,
@@ -394,57 +402,153 @@ function EntryRow({
   onSmc: () => void;
 }) {
   const long = h.side === "LONG";
+  const [open, setOpen] = useState(false);
+  const [brief, setBrief] = useState<ResearchBrief | null>(null);
+  const [briefErr, setBriefErr] = useState<string | null>(null);
+  const [loadingBrief, setLoadingBrief] = useState(false);
+
+  async function loadBrief(force = false) {
+    setLoadingBrief(true);
+    setBriefErr(null);
+    try {
+      const res = await postJson<ResearchBrief>("/api/research/brief", {
+        hit: h,
+        force,
+      });
+      setBrief(res);
+      setOpen(true);
+    } catch (e) {
+      setBriefErr(e instanceof Error ? e.message : String(e));
+      setOpen(true);
+    } finally {
+      setLoadingBrief(false);
+    }
+  }
+
   return (
-    <tr className="border-b border-zinc-900/80 hover:bg-zinc-900/50">
-      <td className="px-3 py-2.5">
-        <div className="font-mono font-semibold text-amber-400">{h.symbol}</div>
-        <div className="truncate text-[10px] text-zinc-600">
-          {h.htf_trend || h.label || "—"}
-        </div>
-      </td>
-      <td className="px-3 py-2.5 font-mono text-zinc-300">{h.interval}</td>
-      <td className="px-3 py-2.5 font-mono">
-        <span className={long ? "text-emerald-400" : "text-red-400"}>
-          {h.side || "—"}
-        </span>
-      </td>
-      <td className="px-3 py-2.5 font-mono">
-        <span className={h.grade === "A" ? "text-emerald-400" : "text-amber-400"}>
-          {h.grade}
-        </span>
-        {h.ict_downgraded && (
-          <p
-            className="mt-0.5 max-w-[140px] text-[9px] leading-tight text-amber-500/90"
-            title={h.ict_downgrade_reason ?? ""}
+    <>
+      <tr className="border-b border-zinc-900/80 hover:bg-zinc-900/50">
+        <td className="px-3 py-2.5">
+          <div className="font-mono font-semibold text-amber-400">{h.symbol}</div>
+          <div className="truncate text-[10px] text-zinc-600">
+            {h.htf_trend || h.label || "—"}
+          </div>
+        </td>
+        <td className="px-3 py-2.5 font-mono text-zinc-300">{h.interval}</td>
+        <td className="px-3 py-2.5 font-mono">
+          <span className={long ? "text-emerald-400" : "text-red-400"}>
+            {h.side || "—"}
+          </span>
+        </td>
+        <td className="px-3 py-2.5 font-mono">
+          <span className={h.grade === "A" ? "text-emerald-400" : "text-amber-400"}>
+            {h.grade}
+          </span>
+          {h.ict_downgraded && (
+            <p
+              className="mt-0.5 max-w-[140px] text-[9px] leading-tight text-amber-500/90"
+              title={h.ict_downgrade_reason ?? ""}
+            >
+              ICT ↓
+            </p>
+          )}
+        </td>
+        <td className="px-3 py-2.5">
+          <IctScenarioChips hit={h} />
+        </td>
+        <td className="px-3 py-2.5">
+          <OfChip hit={h} />
+        </td>
+        <td className="px-3 py-2.5 font-mono text-zinc-200">{fmtPx(h.entry)}</td>
+        <td className="px-3 py-2.5 font-mono text-zinc-400">{fmtPx(h.stop)}</td>
+        <td className="px-3 py-2.5 font-mono text-zinc-200">{fmtPx(h.target)}</td>
+        <td className="px-3 py-2.5 font-mono text-zinc-300">
+          {h.target_rr != null ? `${h.target_rr.toFixed(2)}R` : "—"}
+        </td>
+        <td className="px-3 py-2.5">
+          <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+            {feedLabel(h.data_source)}
+          </span>
+        </td>
+        <td className="px-3 py-2.5 font-mono text-[11px] text-zinc-500">
+          {h.last_bar_time_ro || "—"}
+        </td>
+        <td className="px-3 py-2.5">
+          <button
+            type="button"
+            disabled={loadingBrief}
+            onClick={() => {
+              if (open && brief) {
+                setOpen(false);
+                return;
+              }
+              void loadBrief(false);
+            }}
+            className="rounded border border-zinc-700 bg-black px-2 py-1 text-[10px] font-medium text-zinc-300 hover:border-sky-500/50 hover:text-sky-300 disabled:opacity-50"
+            title="Brief on-demand (nu rulează în ciclul Scanner)"
           >
-            ICT ↓
-          </p>
-        )}
-      </td>
-      <td className="px-3 py-2.5">
-        <IctScenarioChips hit={h} />
-      </td>
-      <td className="px-3 py-2.5">
-        <OfChip hit={h} />
-      </td>
-      <td className="px-3 py-2.5 font-mono text-zinc-200">{fmtPx(h.entry)}</td>
-      <td className="px-3 py-2.5 font-mono text-zinc-400">{fmtPx(h.stop)}</td>
-      <td className="px-3 py-2.5 font-mono text-zinc-200">{fmtPx(h.target)}</td>
-      <td className="px-3 py-2.5 font-mono text-zinc-300">
-        {h.target_rr != null ? `${h.target_rr.toFixed(2)}R` : "—"}
-      </td>
-      <td className="px-3 py-2.5">
-        <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
-          {feedLabel(h.data_source)}
-        </span>
-      </td>
-      <td className="px-3 py-2.5 font-mono text-[11px] text-zinc-500">
-        {h.last_bar_time_ro || "—"}
-      </td>
-      <td className="px-3 py-2.5">
-        <OpenBtn label="SMC" icon={Crosshair} onClick={onSmc} />
-      </td>
-    </tr>
+            {loadingBrief ? "…" : open ? "Hide" : "Brief"}
+          </button>
+        </td>
+        <td className="px-3 py-2.5">
+          <OpenBtn label="SMC" icon={Crosshair} onClick={onSmc} />
+        </td>
+      </tr>
+      {open && (
+        <tr className="border-b border-zinc-900/80 bg-zinc-950/80">
+          <td colSpan={14} className="px-3 py-3">
+            {briefErr && (
+              <p className="text-xs text-red-300">{briefErr}</p>
+            )}
+            {brief && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`rounded border px-2 py-0.5 font-mono text-[11px] font-medium ${stanceTone(brief.stance)}`}
+                  >
+                    {brief.stance}
+                  </span>
+                  <span className="font-mono text-[11px] text-zinc-500">
+                    score {brief.score}
+                    {brief.cached ? " · cache" : ""}
+                    {brief.source === "openai" ? " · LLM" : " · local"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void loadBrief(true)}
+                    disabled={loadingBrief}
+                    className="text-[10px] text-zinc-500 underline hover:text-zinc-300 disabled:opacity-50"
+                  >
+                    refresh
+                  </button>
+                </div>
+                <p className="max-w-3xl text-sm leading-relaxed text-zinc-300">
+                  {brief.summary}
+                </p>
+                {brief.bullets.length > 0 && (
+                  <ul className="list-inside list-disc text-[12px] text-zinc-400">
+                    {brief.bullets.map((b) => (
+                      <li key={b}>{b}</li>
+                    ))}
+                  </ul>
+                )}
+                {brief.news && brief.news.length > 0 && (
+                  <div className="text-[11px] text-zinc-500">
+                    News:{" "}
+                    {brief.news
+                      .slice(0, 3)
+                      .map((n) => n.title)
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </div>
+                )}
+                <p className="text-[10px] text-zinc-600">{brief.disclaimer}</p>
+              </div>
+            )}
+          </td>
+        </tr>
+      )}
+    </>
   );
 }
 
