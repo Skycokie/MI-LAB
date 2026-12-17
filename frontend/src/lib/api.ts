@@ -334,6 +334,10 @@ export type EntryScanHit = {
   stop: number | null;
   target: number | null;
   target_rr: number | null;
+  honest_rr?: number | null;
+  depth_atr?: number | null;
+  depth_bucket?: string | null;
+  serious?: boolean;
   price: number | null;
   htf_trend: string | null;
   data_source: string;
@@ -357,6 +361,13 @@ export type EntryScanHit = {
   of_estimated?: boolean | null;
 };
 
+export type EntryScanSeriousFilters = {
+  min_depth_atr: number;
+  min_rr: number;
+  grades: string[];
+  intervals: string[];
+};
+
 export type EntryScanResponse = {
   as_of: string | null;
   as_of_unix: number | null;
@@ -369,6 +380,9 @@ export type EntryScanResponse = {
   universe: number;
   intervals: string[];
   hits: EntryScanHit[];
+  /** Hits that pass Serios thresholds (depth / RR / grade A / TF). */
+  hits_serious?: EntryScanHit[];
+  serious_filters?: EntryScanSeriousFilters;
   running: boolean;
 };
 

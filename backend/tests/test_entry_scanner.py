@@ -58,7 +58,14 @@ class ScanUniverseTests(unittest.TestCase):
         self.assertFalse(is_live_feed(None))
 
 
-def _payload(*, source: str, state: str, grade: str, rr: float = 1.5) -> dict:
+def _payload(
+    *,
+    source: str,
+    state: str,
+    grade: str,
+    rr: float = 1.5,
+    depth_atr: float = 0.9,
+) -> dict:
     return {
         "data_source": source,
         "feed_symbol": "GASOLINE",
@@ -70,6 +77,10 @@ def _payload(*, source: str, state: str, grade: str, rr: float = 1.5) -> dict:
             "state": state,
             "label": "Zonă de intrare",
             "grade": grade,
+            "sweep": {
+                "depth_atr": depth_atr,
+                "depth_bucket": "deep" if depth_atr >= 0.5 else "shallow",
+            },
             "plan": {
                 "side": "SHORT",
                 "entry": 2.44,
@@ -120,6 +131,47 @@ class EntryHitTests(unittest.TestCase):
                 "GER40", "5m", _payload(source="capital_cfd", state="WAIT", grade="A")
             )
         )
+
+    def test_exposes_depth_and_honest_rr(self) -> None:
+        hit = entry_scanner.hit_from_payload(
+            "GASOLINE",
+            "15m",
+            _payload(source="capital_cfd", state="ENTRY_ZONE", grade="A", depth_atr=0.92),
+        )
+        assert hit is not None
+        self.assertEqual(hit["depth_atr"], 0.92)
+        self.assertEqual(hit["depth_bucket"], "deep")
+        self.assertEqual(hit["honest_rr"], 1.5)
+
+
+class SeriousHitTests(unittest.TestCase):
+    def _hit(self, **kwargs: object) -> dict:
+        base = {
+            "symbol": "GER40",
+            "interval": "15m",
+            "side": "LONG",
+            "grade": "A",
+            "depth_atr": 0.9,
+            "honest_rr": 1.8,
+            "target_rr": 1.8,
+        }
+        base.update(kwargs)
+        return base
+
+    def test_serious_pass(self) -> None:
+        self.assertTrue(entry_scanner.is_serious_hit(self._hit()))
+
+    def test_shallow_out(self) -> None:
+        self.assertFalse(entry_scanner.is_serious_hit(self._hit(depth_atr=0.4)))
+
+    def test_low_rr_out(self) -> None:
+        self.assertFalse(entry_scanner.is_serious_hit(self._hit(honest_rr=1.0)))
+
+    def test_grade_b_out(self) -> None:
+        self.assertFalse(entry_scanner.is_serious_hit(self._hit(grade="B")))
+
+    def test_1m_out(self) -> None:
+        self.assertFalse(entry_scanner.is_serious_hit(self._hit(interval="1m")))
 
 
 if __name__ == "__main__":

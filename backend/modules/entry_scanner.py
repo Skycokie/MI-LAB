@@ -32,6 +32,53 @@ logger = logging.getLogger("mil.entries")
 POLL_SEC = int(float(os.getenv("JOURNAL_POLL_SEC", "600")))
 _RECORD_GRADES = {"A", "B"}
 
+
+def serious_filters() -> dict[str, Any]:
+    """Env-tuned thresholds for the Serios Scanner view."""
+    grades_raw = os.getenv("SCAN_SERIOUS_GRADES", "A")
+    grades = {g.strip().upper() for g in grades_raw.split(",") if g.strip()}
+    intervals_raw = os.getenv("SCAN_SERIOUS_INTERVALS", "5m,15m,1h")
+    intervals = {i.strip().lower() for i in intervals_raw.split(",") if i.strip()}
+    return {
+        "min_depth_atr": float(os.getenv("SCAN_SERIOUS_MIN_DEPTH_ATR", "0.75")),
+        "min_rr": float(os.getenv("SCAN_SERIOUS_MIN_RR", "1.5")),
+        "grades": sorted(grades) if grades else ["A"],
+        "intervals": sorted(intervals) if intervals else ["5m", "15m", "1h"],
+    }
+
+
+def is_serious_hit(hit: dict[str, Any], filters: dict[str, Any] | None = None) -> bool:
+    """True when hit meets Serios size / grade / TF thresholds."""
+    cfg = filters or serious_filters()
+    try:
+        depth = float(hit.get("depth_atr") if hit.get("depth_atr") is not None else -1)
+    except (TypeError, ValueError):
+        depth = -1.0
+    try:
+        rr = float(
+            hit.get("honest_rr")
+            if hit.get("honest_rr") is not None
+            else hit.get("target_rr")
+            if hit.get("target_rr") is not None
+            else -1
+        )
+    except (TypeError, ValueError):
+        rr = -1.0
+    grade = str(hit.get("grade") or "").upper()
+    interval = str(hit.get("interval") or "").lower()
+    allowed_grades = {str(g).upper() for g in cfg.get("grades") or ["A"]}
+    allowed_tf = {str(i).lower() for i in cfg.get("intervals") or []}
+    if depth < float(cfg.get("min_depth_atr") or 0.75):
+        return False
+    if rr < float(cfg.get("min_rr") or 1.5):
+        return False
+    if grade not in allowed_grades:
+        return False
+    if allowed_tf and interval not in allowed_tf:
+        return False
+    return True
+
+
 _lock = threading.Lock()
 _running = False
 _snapshot: dict[str, Any] = {
@@ -45,6 +92,8 @@ _snapshot: dict[str, Any] = {
     "universe": 0,
     "intervals": list(SCAN_INTERVALS),
     "hits": [],
+    "hits_serious": [],
+    "serious_filters": serious_filters(),
     "running": False,
 }
 
@@ -77,6 +126,17 @@ def hit_from_payload(symbol: str, interval: str, payload: dict[str, Any]) -> dic
     if rr is None or float(rr) <= 0:
         target = plan.get("t2")
         rr = plan.get("honest_rr2")
+    sweep = live.get("sweep") or {}
+    depth_atr = sweep.get("depth_atr")
+    depth_bucket = sweep.get("depth_bucket")
+    try:
+        depth_val = float(depth_atr) if depth_atr is not None else None
+    except (TypeError, ValueError):
+        depth_val = None
+    try:
+        rr_val = float(rr) if rr is not None else None
+    except (TypeError, ValueError):
+        rr_val = None
     return {
         "symbol": symbol,
         "interval": interval,
@@ -85,7 +145,10 @@ def hit_from_payload(symbol: str, interval: str, payload: dict[str, Any]) -> dic
         "entry": plan.get("entry"),
         "stop": plan.get("honest_stop") or plan.get("stop"),
         "target": target,
-        "target_rr": rr,
+        "target_rr": rr_val,
+        "honest_rr": rr_val,
+        "depth_atr": round(depth_val, 3) if depth_val is not None else None,
+        "depth_bucket": depth_bucket,
         "price": payload.get("current_price"),
         "htf_trend": payload.get("htf_trend"),
         "data_source": payload.get("data_source"),
@@ -93,6 +156,7 @@ def hit_from_payload(symbol: str, interval: str, payload: dict[str, Any]) -> dic
         "last_bar_time_ro": payload.get("last_bar_time_ro"),
         "label": live.get("label"),
         "killzone": payload.get("killzone"),
+        "serious": False,
     }
 
 
@@ -102,6 +166,8 @@ def _sort_hits(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     def key(h: dict[str, Any]) -> tuple:
         return (
             grade_rank.get(str(h.get("grade")), 9),
+            -(float(h.get("depth_atr") or 0)),
+            -(float(h.get("honest_rr") or h.get("target_rr") or 0)),
             str(h.get("symbol") or ""),
             str(h.get("interval") or ""),
         )
@@ -109,10 +175,25 @@ def _sort_hits(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(hits, key=key)
 
 
+def _annotate_serious(hits: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    cfg = serious_filters()
+    annotated: list[dict[str, Any]] = []
+    serious: list[dict[str, Any]] = []
+    for h in hits:
+        row = dict(h)
+        ok = is_serious_hit(row, cfg)
+        row["serious"] = ok
+        annotated.append(row)
+        if ok:
+            serious.append(row)
+    return _sort_hits(annotated), _sort_hits(serious)
+
+
 def get_snapshot() -> dict[str, Any]:
     with _lock:
         out = deepcopy(_snapshot)
         out["running"] = _running
+        out["serious_filters"] = serious_filters()
     return out
 
 
@@ -126,6 +207,7 @@ def _publish(
     universe: int,
 ) -> None:
     now = time.time()
+    all_hits, serious = _annotate_serious(hits)
     with _lock:
         _snapshot.update(
             {
@@ -138,7 +220,9 @@ def _publish(
                 "errors": errors,
                 "universe": universe,
                 "intervals": list(SCAN_INTERVALS),
-                "hits": _sort_hits(hits),
+                "hits": all_hits,
+                "hits_serious": serious,
+                "serious_filters": serious_filters(),
             }
         )
 
@@ -169,6 +253,7 @@ def _progress(
 ) -> None:
     if done % _PROGRESS_EVERY != 0 and done != scan_total:
         return
+    all_hits, serious = _annotate_serious(hits)
     with _lock:
         _snapshot.update(
             {
@@ -177,7 +262,9 @@ def _progress(
                 "universe": universe,
                 "skipped_delayed": skipped_delayed,
                 "errors": errors,
-                "hits": _sort_hits(hits),
+                "hits": all_hits,
+                "hits_serious": serious,
+                "serious_filters": serious_filters(),
             }
         )
 

@@ -101,13 +101,35 @@ function ViewTab({
   );
 }
 
+const SERIOUS_LS_KEY = "mil.scanner.serious";
+
 function EntriesPanel() {
   const { refreshKey, openSymbol } = useLab();
   const [snap, setSnap] = useState<EntryScanResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [now, setNow] = useState(0);
+  const [seriousOnly, setSeriousOnly] = useState(true);
   const hasSnapRef = useRef(false);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(SERIOUS_LS_KEY);
+      if (raw === "0") setSeriousOnly(false);
+      if (raw === "1") setSeriousOnly(true);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  function setSeriousMode(on: boolean) {
+    setSeriousOnly(on);
+    try {
+      localStorage.setItem(SERIOUS_LS_KEY, on ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  }
 
   const load = useCallback(async () => {
     const res = await fetchJson<EntryScanResponse>("/api/scanner/entries");
@@ -162,7 +184,10 @@ function EntriesPanel() {
     }
   }
 
-  const hits = snap?.hits ?? [];
+  const allHits = snap?.hits ?? [];
+  const seriousHits = snap?.hits_serious ?? allHits.filter((h) => h.serious);
+  const hits = seriousOnly ? seriousHits : allHits;
+  const filters = snap?.serious_filters;
   const scanTotal = snap?.scan_total ?? 0;
   const scanDone = snap?.scanned ?? 0;
   const scanPct =
@@ -184,11 +209,13 @@ function EntriesPanel() {
             Intrări Sweep live
           </h2>
           <p className="text-xs text-zinc-500">
-            ENTRY_ZONE A/B · 1m/5m/15m/1h · Capital + HTX + Alpaca · Grade A = ≥3 scenarii ICT
+            {seriousOnly
+              ? `Serios · depth ≥${filters?.min_depth_atr ?? 0.75} ATR · RR ≥${filters?.min_rr ?? 1.5} · Grade ${(filters?.grades ?? ["A"]).join("/")} · TF ${(filters?.intervals ?? ["5m", "15m", "1h"]).join("/")}`
+              : "Toate ENTRY_ZONE A/B · 1m/5m/15m/1h · Capital + HTX + Alpaca · Grade A = ≥3 scenarii ICT"}
             {running && scanTotal > 0
               ? ` · progres ${scanDone}/${scanTotal} (${scanPct}%) · ~15–45 min/ciclu`
               : snap
-                ? ` · ${snap.scanned} task-uri / ${snap.universe} simboluri · ${hits.length} hit-uri`
+                ? ` · ${snap.scanned} task-uri / ${snap.universe} simboluri · ${hits.length}/${allHits.length} hit-uri`
                 : ""}
             {asOf ? ` · last ${asOf} RO` : ""}
             {snap?.skipped_delayed
@@ -197,6 +224,31 @@ function EntriesPanel() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex rounded border border-zinc-800 bg-zinc-950 p-0.5">
+            <button
+              type="button"
+              onClick={() => setSeriousMode(true)}
+              className={`rounded px-2.5 py-1 font-medium ${
+                seriousOnly
+                  ? "bg-amber-500/15 text-amber-300"
+                  : "text-zinc-500 hover:text-zinc-300"
+              }`}
+              title="Doar sweep deep + RR mare + Grade A, fără 1m"
+            >
+              Serios
+            </button>
+            <button
+              type="button"
+              onClick={() => setSeriousMode(false)}
+              className={`rounded px-2.5 py-1 font-medium ${
+                !seriousOnly
+                  ? "bg-zinc-800 text-zinc-200"
+                  : "text-zinc-500 hover:text-zinc-300"
+              }`}
+            >
+              Toate
+            </button>
+          </div>
           <span className="font-mono text-zinc-500">
             {running
               ? "scanning…"
@@ -233,6 +285,7 @@ function EntriesPanel() {
               <th className="px-3 py-2.5 font-medium">Stop</th>
               <th className="px-3 py-2.5 font-medium">T1</th>
               <th className="px-3 py-2.5 font-medium">RR</th>
+              <th className="px-3 py-2.5 font-medium">Size</th>
               <th className="px-3 py-2.5 font-medium">Live</th>
               <th className="px-3 py-2.5 font-medium">Last bar</th>
               <th className="px-3 py-2.5 font-medium">Brief</th>
@@ -243,7 +296,7 @@ function EntriesPanel() {
             {hits.length === 0 && (loading || running) && (
               <tr>
                 <td
-                  colSpan={14}
+                  colSpan={15}
                   className="px-3 py-10 text-center text-sm text-zinc-500"
                 >
                   {running ? (
@@ -274,11 +327,12 @@ function EntriesPanel() {
             {hits.length === 0 && !loading && !running && (
               <tr>
                 <td
-                  colSpan={14}
+                  colSpan={15}
                   className="px-3 py-10 text-center text-sm text-zinc-500"
                 >
-                  Nicio ENTRY_ZONE A/B live acum. Următorul scan automat e în
-                  ~10 min, sau Scan now.
+                  {seriousOnly && allHits.length > 0
+                    ? `Niciun hit Serios (${allHits.length} în Toate). Comută pe Toate sau așteaptă sweep deep + RR ≥${filters?.min_rr ?? 1.5}.`
+                    : "Nicio ENTRY_ZONE A/B live acum. Următorul scan automat e în ~10 min, sau Scan now."}
                 </td>
               </tr>
             )}
@@ -463,7 +517,34 @@ function EntryRow({
         <td className="px-3 py-2.5 font-mono text-zinc-400">{fmtPx(h.stop)}</td>
         <td className="px-3 py-2.5 font-mono text-zinc-200">{fmtPx(h.target)}</td>
         <td className="px-3 py-2.5 font-mono text-zinc-300">
-          {h.target_rr != null ? `${h.target_rr.toFixed(2)}R` : "—"}
+          {(h.honest_rr ?? h.target_rr) != null
+            ? `${(h.honest_rr ?? h.target_rr)!.toFixed(2)}R`
+            : "—"}
+        </td>
+        <td className="px-3 py-2.5 font-mono text-[11px] text-zinc-400">
+          {h.depth_atr != null ? (
+            <span
+              className={
+                h.serious
+                  ? "text-amber-300"
+                  : h.depth_atr >= 0.5
+                    ? "text-zinc-300"
+                    : "text-zinc-600"
+              }
+              title={
+                h.serious
+                  ? "Serios: depth + RR + grade A"
+                  : `Sweep ${h.depth_bucket ?? "?"} · ${(h.honest_rr ?? h.target_rr) != null ? `${(h.honest_rr ?? h.target_rr)!.toFixed(2)}R` : "—"}`
+              }
+            >
+              {h.depth_atr.toFixed(2)}ATR
+              {(h.honest_rr ?? h.target_rr) != null
+                ? ` · ${(h.honest_rr ?? h.target_rr)!.toFixed(1)}R`
+                : ""}
+            </span>
+          ) : (
+            "—"
+          )}
         </td>
         <td className="px-3 py-2.5">
           <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
@@ -496,7 +577,7 @@ function EntryRow({
       </tr>
       {open && (
         <tr className="border-b border-zinc-900/80 bg-zinc-950/80">
-          <td colSpan={14} className="px-3 py-3">
+          <td colSpan={15} className="px-3 py-3">
             {briefErr && (
               <p className="text-xs text-red-300">{briefErr}</p>
             )}
