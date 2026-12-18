@@ -15,6 +15,8 @@ stale ones.
 from __future__ import annotations
 
 import json
+import logging
+import os
 import threading
 import time
 from pathlib import Path
@@ -24,9 +26,14 @@ from zoneinfo import ZoneInfo
 from modules import market_data
 from modules.volume_profile import resolve_symbol
 
+logger = logging.getLogger("mil.basis")
+
 _FILE = Path(__file__).resolve().parent.parent / "data" / "basis.json"
 _LOCK = threading.Lock()
 _RO = ZoneInfo("Europe/Bucharest")
+
+STALE_HOURS = float(os.getenv("BASIS_STALE_HOURS", "24"))
+DRIFT_ATR = float(os.getenv("BASIS_DRIFT_ATR", "0.5"))
 
 # Numeric fields that are prices in VP / footprint / absorption / quotes /
 # forecast payloads. Volumes, deltas, tick sizes and timestamps are untouched.
@@ -76,12 +83,92 @@ def _save(data: dict[str, Any]) -> None:
     _FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
+def _age_hours(updated_at: float | None, now: float | None = None) -> float:
+    when = now if now is not None else time.time()
+    if updated_at is None:
+        return 0.0
+    return round((when - float(updated_at)) / 3600.0, 1)
+
+
+def evaluate_flags(
+    *,
+    age_hours: float,
+    app_price_at_cal: float | None,
+    raw_app_now: float | None,
+    atr: float | None,
+    stale_hours: float = STALE_HOURS,
+    drift_atr: float = DRIFT_ATR,
+) -> dict[str, Any]:
+    """
+    Pure stale / possible_drift flags (unit-testable, no I/O).
+
+    possible_drift: |raw_mid_now − app_price_at_cal| ≥ drift_atr × ATR
+    (fallback 0.15% of price when ATR missing).
+    """
+    stale = age_hours >= float(stale_hours)
+    possible_drift = False
+    move = None
+    threshold = None
+    if (
+        app_price_at_cal is not None
+        and raw_app_now is not None
+        and float(app_price_at_cal) > 0
+        and float(raw_app_now) > 0
+    ):
+        move = abs(float(raw_app_now) - float(app_price_at_cal))
+        if atr is not None and float(atr) > 0:
+            threshold = float(drift_atr) * float(atr)
+        else:
+            threshold = 0.0015 * float(app_price_at_cal)
+        possible_drift = move >= threshold
+    return {
+        "stale": stale,
+        "possible_drift": possible_drift,
+        "needs_attention": stale or possible_drift,
+        "move": round(move, 6) if move is not None else None,
+        "drift_threshold": round(threshold, 6) if threshold is not None else None,
+    }
+
+
+def _atr_from_df(df: Any, period: int = 14) -> float | None:
+    try:
+        import pandas as pd
+
+        if df is None or len(df) < period + 1:
+            return None
+        cols = {c.lower(): c for c in df.columns}
+        h_col = cols.get("high")
+        l_col = cols.get("low")
+        c_col = cols.get("close")
+        if not h_col or not l_col or not c_col:
+            return None
+        high = df[h_col].astype(float)
+        low = df[l_col].astype(float)
+        close = df[c_col].astype(float)
+        prev = close.shift(1)
+        tr = pd.concat(
+            [high - low, (high - prev).abs(), (low - prev).abs()],
+            axis=1,
+        ).max(axis=1)
+        atr = float(tr.tail(period).mean())
+        return atr if atr > 0 else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def list_all() -> list[dict[str, Any]]:
     with _LOCK:
         data = _load()
     now = time.time()
     rows = []
     for yahoo, row in data.items():
+        age = _age_hours(row.get("updated_at"), now)
+        flags = evaluate_flags(
+            age_hours=age,
+            app_price_at_cal=row.get("app_price"),
+            raw_app_now=None,
+            atr=None,
+        )
         rows.append(
             {
                 "yahoo_symbol": yahoo,
@@ -91,11 +178,94 @@ def list_all() -> list[dict[str, Any]]:
                 "xtb_price": row.get("xtb_price"),
                 "bar_time": row.get("bar_time"),
                 "updated_at": row.get("updated_at"),
-                "age_hours": round((now - row.get("updated_at", now)) / 3600, 1),
+                "age_hours": age,
+                "stale": flags["stale"],
+                "possible_drift": False,
+                "needs_attention": flags["stale"],
             }
         )
     rows.sort(key=lambda r: r["label"] or r["yahoo_symbol"])
     return rows
+
+
+def health(*, fetch_live: bool = True) -> dict[str, Any]:
+    """
+    Stale / possible-drift report for all saved offsets.
+
+    When fetch_live=True, re-reads raw 5m mid (+ ATR) per symbol for drift.
+    """
+    with _LOCK:
+        data = dict(_load())
+    now = time.time()
+    items: list[dict[str, Any]] = []
+    for yahoo, row in data.items():
+        label = str(row.get("label") or yahoo)
+        age = _age_hours(row.get("updated_at"), now)
+        raw_now: float | None = None
+        atr: float | None = None
+        if fetch_live:
+            try:
+                info = read_app_price(label)
+                raw_now = float(info["app_price"])
+                yahoo_sym, _ = resolve_symbol(label)
+                df, _ = market_data.fetch_history(label, yahoo_sym, "5m", 120)
+                # history columns may be Open/High/... — normalize
+                if df is not None and not df.empty:
+                    working = df.rename(
+                        columns={
+                            "Open": "open",
+                            "High": "high",
+                            "Low": "low",
+                            "Close": "close",
+                        }
+                    )
+                    atr = _atr_from_df(working)
+            except Exception as exc:  # noqa: BLE001
+                logger.info("basis health %s: %s", label, exc)
+        flags = evaluate_flags(
+            age_hours=age,
+            app_price_at_cal=row.get("app_price"),
+            raw_app_now=raw_now,
+            atr=atr,
+        )
+        items.append(
+            {
+                "yahoo_symbol": yahoo,
+                "label": label,
+                "offset": row.get("offset", 0.0),
+                "app_price": row.get("app_price"),
+                "xtb_price": row.get("xtb_price"),
+                "bar_time": row.get("bar_time"),
+                "updated_at": row.get("updated_at"),
+                "age_hours": age,
+                "raw_app_now": raw_now,
+                "atr": round(atr, 6) if atr is not None else None,
+                **flags,
+            }
+        )
+    items.sort(key=lambda r: r["label"] or r["yahoo_symbol"])
+    needs = [r for r in items if r.get("needs_attention")]
+    return {
+        "stale_hours": STALE_HOURS,
+        "drift_atr": DRIFT_ATR,
+        "count": len(items),
+        "attention_count": len(needs),
+        "items": items,
+        "needs_attention": needs,
+    }
+
+
+def symbol_needs_attention(display: str) -> dict[str, Any] | None:
+    """Single-symbol health row if it needs recalibration; else None."""
+    pack = health(fetch_live=True)
+    want = display.upper().strip()
+    yahoo = _key(want)
+    for row in pack.get("needs_attention") or []:
+        if str(row.get("label") or "").upper() == want:
+            return row
+        if str(row.get("yahoo_symbol") or "") == yahoo:
+            return row
+    return None
 
 
 def get_offset(display: str) -> float:

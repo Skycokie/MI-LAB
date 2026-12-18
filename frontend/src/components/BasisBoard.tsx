@@ -1,14 +1,16 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { Scale, Trash2 } from "lucide-react";
+import { RefreshCw, Scale, Trash2 } from "lucide-react";
 import {
   apiUrl,
   fetchJson,
   putJson,
+  type BasisHealthResponse,
   type BasisItem,
   type BasisPreview,
 } from "@/lib/api";
+import { useLab } from "@/context/LabContext";
 
 const PRESETS = [
   "GOLD",
@@ -32,8 +34,10 @@ function fmtOffset(v: number): string {
 }
 
 export default function BasisBoard() {
+  const { activeSymbol, refreshBasisHealth } = useLab();
   const [items, setItems] = useState<BasisItem[]>([]);
-  const [symbol, setSymbol] = useState("GOLD");
+  const [health, setHealth] = useState<BasisHealthResponse | null>(null);
+  const [symbol, setSymbol] = useState(activeSymbol || "GOLD");
   const [preview, setPreview] = useState<BasisPreview | null>(null);
   const [xtb, setXtb] = useState("");
   const [busy, setBusy] = useState(false);
@@ -42,21 +46,26 @@ export default function BasisBoard() {
 
   const loadList = useCallback(async () => {
     try {
-      const res = await fetchJson<{ items: BasisItem[] }>("/api/basis");
-      setItems(res.items);
+      const [list, h] = await Promise.all([
+        fetchJson<{ items: BasisItem[] }>("/api/basis"),
+        fetchJson<BasisHealthResponse>("/api/basis/health?live=true"),
+      ]);
+      setItems(h.items?.length ? h.items : list.items);
+      setHealth(h);
+      refreshBasisHealth();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, []);
+  }, [refreshBasisHealth]);
 
   useEffect(() => {
     loadList();
   }, [loadList]);
 
-  async function readPrice(e?: FormEvent) {
-    e?.preventDefault();
-    const sym = symbol.trim().toUpperCase();
-    if (!sym) return;
+  async function loadPreviewFor(sym: string) {
+    const s = sym.trim().toUpperCase();
+    if (!s) return;
+    setSymbol(s);
     setBusy(true);
     setError(null);
     setSaved(null);
@@ -64,7 +73,7 @@ export default function BasisBoard() {
     try {
       setPreview(
         await fetchJson<BasisPreview>(
-          `/api/basis/${encodeURIComponent(sym)}/preview`,
+          `/api/basis/${encodeURIComponent(s)}/preview`,
         ),
       );
     } catch (err) {
@@ -72,6 +81,11 @@ export default function BasisBoard() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function readPrice(e?: FormEvent) {
+    e?.preventDefault();
+    await loadPreviewFor(symbol);
   }
 
   async function save() {
@@ -118,12 +132,19 @@ export default function BasisBoard() {
           Calibrare XTB
         </h2>
         <p className="mt-1 max-w-3xl text-xs text-zinc-500">
-          XTB nu mai are API de date. Feed-urile noastre (futures pentru aur,
-          indici, petrol) diferă cu câteva puncte de CFD-ul XTB. Introdu prețul
-          XTB la ora ultimei bare; offset-ul se aplică automat pe VP, VWAP,
-          footprint, absorbție, forecast și cotații. Recalibrează zilnic: baza
-          se schimbă (roll, carry).
+          XTB nu mai are API de date. Feed-urile noastre (Capital mid / futures)
+          diferă cu câteva puncte de CFD-ul XTB. Introdu prețul XTB la ora
+          ultimei bare; offset-ul se aplică pe SMC, VP, Manual etc. Lab-ul
+          amintește când calibrarea e veche ({">"}
+          {health?.stale_hours ?? 24}h) sau mid-ul a driftuit ≥
+          {health?.drift_atr ?? 0.5} ATR — nu rescrie offset-ul singur.
         </p>
+        {health && health.attention_count > 0 && (
+          <p className="mt-2 text-xs text-amber-400/90">
+            {health.attention_count} simbol(e) necesită atenție — folosește
+            Recalibrează pe rând.
+          </p>
+        )}
       </div>
 
       <form
@@ -247,7 +268,13 @@ export default function BasisBoard() {
               </tr>
             )}
             {items.map((it) => {
-              const stale = it.age_hours > 24;
+              const attention = Boolean(it.needs_attention);
+              const reason = [
+                it.stale ? "stale" : null,
+                it.possible_drift ? "drift" : null,
+              ]
+                .filter(Boolean)
+                .join("+");
               return (
                 <tr key={it.yahoo_symbol} className="border-b border-zinc-900">
                   <td className="px-3 py-2 font-mono text-zinc-100">
@@ -261,6 +288,11 @@ export default function BasisBoard() {
                   </td>
                   <td className="px-3 py-2 text-right font-mono text-zinc-400">
                     {it.app_price ?? "—"}
+                    {it.raw_app_now != null && (
+                      <div className="text-[10px] text-zinc-600">
+                        now {it.raw_app_now}
+                      </div>
+                    )}
                   </td>
                   <td className="px-3 py-2 text-right font-mono text-zinc-400">
                     {it.xtb_price ?? "—"}
@@ -270,23 +302,37 @@ export default function BasisBoard() {
                   </td>
                   <td
                     className={`px-3 py-2 text-right font-mono text-xs ${
-                      stale ? "text-rose-400" : "text-zinc-500"
+                      attention ? "text-rose-400" : "text-zinc-500"
                     }`}
                   >
                     {it.age_hours < 1
                       ? "<1 h"
                       : `${Math.round(it.age_hours)} h`}
-                    {stale && " · recalibrează"}
+                    {attention && reason ? ` · ${reason}` : ""}
                   </td>
                   <td className="px-3 py-2 text-right">
-                    <button
-                      type="button"
-                      onClick={() => remove(it.label ?? it.yahoo_symbol)}
-                      title="Șterge calibrarea"
-                      className="rounded p-1.5 text-zinc-600 hover:bg-red-500/10 hover:text-red-400"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          void loadPreviewFor(it.label ?? it.yahoo_symbol)
+                        }
+                        title="Încarcă preview + recalibrează cu preț XTB"
+                        className="inline-flex items-center gap-1 rounded border border-amber-500/30 px-2 py-1 text-[10px] font-medium text-amber-300 hover:bg-amber-500/10 disabled:opacity-50"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        Recalibrează
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => remove(it.label ?? it.yahoo_symbol)}
+                        title="Șterge calibrarea"
+                        className="rounded p-1.5 text-zinc-600 hover:bg-red-500/10 hover:text-red-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               );

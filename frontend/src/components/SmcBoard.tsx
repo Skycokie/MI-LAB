@@ -322,6 +322,16 @@ export default function SmcBoard({
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        {lab.basisAttentionFor(data?.symbol || resolvedSymbol) && (
+          <button
+            type="button"
+            onClick={() => lab.setTab("basis")}
+            className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] font-medium text-amber-300"
+            title="Offset XTB vechi sau drift — recalibrează pe Calibrare XTB"
+          >
+            offset vechi — recalibrează
+          </button>
+        )}
         <select
           value={atrMult}
           onChange={(e) => setAtrMult(e.target.value)}

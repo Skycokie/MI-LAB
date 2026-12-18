@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from modules import basis
@@ -14,6 +14,30 @@ class XtbPriceBody(BaseModel):
 def list_basis():
     """Saved XTB offsets (xtb price - app price) per symbol."""
     return {"items": basis.list_all()}
+
+
+@router.get("/health")
+def basis_health(
+    live: bool = Query(
+        True,
+        description="Fetch raw mid + ATR for drift checks (slightly slower)",
+    ),
+):
+    """Stale age and possible mid-drift vs calibration — remind only, no auto-write."""
+    try:
+        return basis.health(fetch_live=live)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/{symbol}/status")
+def basis_symbol_status(symbol: str):
+    """Attention row for one symbol, or null if fine / uncalibrated."""
+    try:
+        row = basis.symbol_needs_attention(symbol)
+        return {"symbol": symbol.upper().strip(), "attention": row}
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @router.get("/{symbol}/preview")

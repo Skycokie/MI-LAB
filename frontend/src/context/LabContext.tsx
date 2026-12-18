@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { fetchJson, type BasisHealthResponse, type BasisItem } from "@/lib/api";
 
 export type LabTab =
   | "watch"
@@ -19,6 +20,7 @@ export type LabTab =
   | "scanner"
   | "alerts"
   | "manual"
+  | "basis"
   | "smc"
   | "gex"
   | "vp"
@@ -33,7 +35,8 @@ export type OpenTarget =
   | "smc"
   | "forecast"
   | "manual"
-  | "sentiment";
+  | "sentiment"
+  | "basis";
 
 type LabContextValue = {
   activeSymbol: string;
@@ -43,6 +46,9 @@ type LabContextValue = {
   refreshKey: number;
   bumpRefresh: () => void;
   openSymbol: (symbol: string, target: OpenTarget) => void;
+  basisHealth: BasisHealthResponse | null;
+  basisAttentionFor: (symbol: string) => BasisItem | null;
+  refreshBasisHealth: () => void;
 };
 
 const LabContext = createContext<LabContextValue | null>(null);
@@ -56,6 +62,7 @@ const LAB_TABS: LabTab[] = [
   "scanner",
   "alerts",
   "manual",
+  "basis",
   "smc",
   "gex",
   "vp",
@@ -75,6 +82,9 @@ export function LabProvider({ children }: { children: ReactNode }) {
   const [activeSymbol, setActiveSymbolState] = useState("US100");
   const [tab, setTabState] = useState<LabTab>("watch");
   const [refreshKey, setRefreshKey] = useState(0);
+  const [basisHealth, setBasisHealth] = useState<BasisHealthResponse | null>(
+    null,
+  );
 
   const setTab = useCallback((next: LabTab) => {
     setTabState(next);
@@ -94,6 +104,33 @@ export function LabProvider({ children }: { children: ReactNode }) {
     if (qSym) setActiveSymbolState(qSym);
     if (qTab) setTabState(qTab);
   }, []);
+
+  const refreshBasisHealth = useCallback(() => {
+    fetchJson<BasisHealthResponse>("/api/basis/health?live=true")
+      .then(setBasisHealth)
+      .catch(() => null);
+  }, []);
+
+  useEffect(() => {
+    refreshBasisHealth();
+    const id = setInterval(refreshBasisHealth, 10 * 60 * 1000);
+    return () => clearInterval(id);
+  }, [refreshBasisHealth, refreshKey]);
+
+  const basisAttentionFor = useCallback(
+    (symbol: string) => {
+      const want = symbol.trim().toUpperCase();
+      if (!want || !basisHealth?.needs_attention?.length) return null;
+      return (
+        basisHealth.needs_attention.find(
+          (r) =>
+            (r.label || "").toUpperCase() === want ||
+            (r.yahoo_symbol || "").toUpperCase() === want,
+        ) ?? null
+      );
+    },
+    [basisHealth],
+  );
 
   const setActiveSymbol = useCallback((symbol: string) => {
     const next = symbol.trim().toUpperCase();
@@ -123,6 +160,9 @@ export function LabProvider({ children }: { children: ReactNode }) {
       refreshKey,
       bumpRefresh,
       openSymbol,
+      basisHealth,
+      basisAttentionFor,
+      refreshBasisHealth,
     }),
     [
       activeSymbol,
@@ -132,6 +172,9 @@ export function LabProvider({ children }: { children: ReactNode }) {
       refreshKey,
       bumpRefresh,
       openSymbol,
+      basisHealth,
+      basisAttentionFor,
+      refreshBasisHealth,
     ],
   );
 

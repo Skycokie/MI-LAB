@@ -699,6 +699,20 @@ export type BasisItem = {
   bar_time: string | null;
   updated_at: number | null;
   age_hours: number;
+  stale?: boolean;
+  possible_drift?: boolean;
+  needs_attention?: boolean;
+  raw_app_now?: number | null;
+  atr?: number | null;
+};
+
+export type BasisHealthResponse = {
+  stale_hours: number;
+  drift_atr: number;
+  count: number;
+  attention_count: number;
+  items: BasisItem[];
+  needs_attention: BasisItem[];
 };
 
 export type BasisPreview = {

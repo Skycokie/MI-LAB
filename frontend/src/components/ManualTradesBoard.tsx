@@ -103,7 +103,8 @@ function clockFromRo(ro: string | null | undefined): string {
 }
 
 export default function ManualTradesBoard() {
-  const { activeSymbol, setActiveSymbol, refreshKey } = useLab();
+  const { activeSymbol, setActiveSymbol, refreshKey, basisAttentionFor, setTab } =
+    useLab();
   const symbol = activeSymbol.toUpperCase();
 
   const [interval, setInterval] = useState<string>("5m");
@@ -642,6 +643,16 @@ export default function ManualTradesBoard() {
             {quote?.session ? ` · ${quote.session}` : ""}
             {quote?.stale ? " · stale" : quote?.live ? " · live" : ""}
           </span>
+          {basisAttentionFor(symbol) && (
+            <button
+              type="button"
+              onClick={() => setTab("basis")}
+              className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] font-medium text-amber-300"
+              title="Offset XTB vechi sau drift — recalibrează pe Calibrare XTB"
+            >
+              offset vechi — recalibrează
+            </button>
+          )}
         </div>
       </div>
 

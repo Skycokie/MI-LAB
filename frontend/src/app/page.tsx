@@ -19,6 +19,7 @@ import {
   Sparkles,
   Users,
   NotebookPen,
+  Scale,
 } from "lucide-react";
 import GexChart from "@/components/GexChart";
 import VolumeProfileChart from "@/components/VolumeProfileChart";
@@ -32,6 +33,7 @@ import ForecastBoard from "@/components/ForecastBoard";
 import SentimentBoard from "@/components/SentimentBoard";
 import ResearchBoard from "@/components/ResearchBoard";
 import ManualTradesBoard from "@/components/ManualTradesBoard";
+import BasisBoard from "@/components/BasisBoard";
 import { LabProvider, useLab, type LabTab } from "@/context/LabContext";
 
 const TABS: { id: LabTab; label: string; hint: string; icon: typeof Activity }[] =
@@ -83,6 +85,12 @@ const TABS: { id: LabTab; label: string; hint: string; icon: typeof Activity }[]
       label: "Manual XTB",
       hint: "Registru vizual BUY / SELL / CLOSE · fără execuție la broker · o poziție deschisă per simbol",
       icon: NotebookPen,
+    },
+    {
+      id: "basis",
+      label: "Calibrare XTB",
+      hint: "Offset XTB − app · stale/drift remind · fără API XTB",
+      icon: Scale,
     },
     {
       id: "gex",
@@ -143,6 +151,7 @@ function LabShell() {
     tab,
     setTab,
     bumpRefresh,
+    basisHealth,
   } = useLab();
   /** Local draft while typing; null means show activeSymbol from context. */
   const [draft, setDraft] = useState<string | null>(null);
@@ -152,6 +161,7 @@ function LabShell() {
   const inputValue = draft ?? activeSymbol;
 
   const active = useMemo(() => TABS.find((t) => t.id === tab)!, [tab]);
+  const basisAttention = basisHealth?.needs_attention ?? [];
 
   function selectTab(next: LabTab) {
     setDraft(null);
@@ -266,6 +276,26 @@ function LabShell() {
             {active.hint}
           </p>
 
+          {basisAttention.length > 0 && tab !== "basis" && (
+            <button
+              type="button"
+              onClick={() => selectTab("basis")}
+              className="mb-4 w-full rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-left text-xs text-amber-200 hover:border-amber-400/60"
+            >
+              <span className="font-semibold text-amber-300">Calibrare XTB</span>
+              {" · "}
+              {basisAttention
+                .slice(0, 6)
+                .map((r) => r.label || r.yahoo_symbol)
+                .join(", ")}
+              {basisAttention.length > 6
+                ? ` +${basisAttention.length - 6}`
+                : ""}
+              {" — "}
+              stale/drift · click pentru recalibrare (introduci prețul XTB)
+            </button>
+          )}
+
           {tab === "watch" && (
             <section className="rounded-lg border border-zinc-800 bg-zinc-950 p-4 sm:p-5">
               <WatchlistBoard />
@@ -311,6 +341,12 @@ function LabShell() {
           {tab === "manual" && (
             <section className="rounded-lg border border-zinc-800 bg-zinc-950 p-4 sm:p-5">
               <ManualTradesBoard />
+            </section>
+          )}
+
+          {tab === "basis" && (
+            <section className="rounded-lg border border-zinc-800 bg-zinc-950 p-4 sm:p-5">
+              <BasisBoard />
             </section>
           )}
 
