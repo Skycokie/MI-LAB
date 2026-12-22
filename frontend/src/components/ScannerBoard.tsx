@@ -38,7 +38,7 @@ function fmtPx(n: number | null | undefined): string {
 }
 
 function feedLabel(source: string): string {
-  if (source === "capital_cfd") return "Capital";
+  if (source === "capital_cfd" || source === "capital") return "Capital";
   if (source === "htx") return "HTX";
   if (source === "alpaca" || source === "alpaca_iex" || source === "alpaca_iex_rest") {
     return "Alpaca";

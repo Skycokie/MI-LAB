@@ -69,6 +69,8 @@ _SOURCE_LABEL = {
     "alpaca": "Alpaca",
     "htx": "HTX",
     "yahoo": "Yahoo",
+    "capital_cfd": "Capital",
+    "capital": "Capital",
 }
 
 
@@ -352,10 +354,7 @@ def forecast(
 
     yahoo_symbol, proxy_note = resolve_symbol(display)
     # Include provider config in cache key so switching keys invalidates old Yahoo payloads.
-    provider_tag = (
-        f"a{int(market_data.alpaca_configured())}"
-        f"h{int(market_data.htx_configured())}"
-    )
+    provider_tag = market_data.feed_tag()
     cache_key = f"forecast:{provider_tag}:{yahoo_symbol}:{interval}:{lookback}:{pred_len}"
     if not force:
         cached = disk_cache.get(cache_key)

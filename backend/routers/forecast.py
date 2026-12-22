@@ -17,7 +17,7 @@ def get_forecast_tokens(
 ):
     """Per-bar Kronos s1/s2 token IDs + novelty/regime series."""
     try:
-        return basis.apply(
+        return basis.present(
             ticker,
             kronos_tokens.compute_token_series(
                 ticker,
@@ -70,7 +70,7 @@ def get_forecast(
                 pred_len=pred_len,
                 force=refresh,
             )
-        return basis.apply(ticker, payload)
+        return basis.present(ticker, payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:

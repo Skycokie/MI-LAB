@@ -189,11 +189,34 @@ def _annotate_serious(hits: list[dict[str, Any]]) -> tuple[list[dict[str, Any]],
     return _sort_hits(annotated), _sort_hits(serious)
 
 
+def _sync_hit_prices(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Refresh mark to Watchlist/Capital mid and apply XTB offset (if any)."""
+    from modules import basis, quotes
+
+    symbols = list(
+        dict.fromkeys(str(h.get("symbol") or "") for h in hits if h.get("symbol"))
+    )
+    if symbols:
+        try:
+            quotes.get_quotes(symbols)
+        except Exception:  # noqa: BLE001
+            logger.warning("scanner quote prefetch failed", exc_info=True)
+
+    synced: list[dict[str, Any]] = []
+    for hit in hits:
+        sym = str(hit.get("symbol") or "")
+        synced.append(basis.present(sym, hit) if sym else dict(hit))
+    return synced
+
+
 def get_snapshot() -> dict[str, Any]:
     with _lock:
         out = deepcopy(_snapshot)
         out["running"] = _running
         out["serious_filters"] = serious_filters()
+    hits = _sync_hit_prices(list(out.get("hits") or []))
+    out["hits"] = hits
+    out["hits_serious"] = [h for h in hits if h.get("serious")]
     return out
 
 

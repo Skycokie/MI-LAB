@@ -56,7 +56,7 @@ def _fetch_live_bars(
                 if len(df) >= 32:
                     if df.index.tz is None:
                         df.index = df.index.tz_localize("UTC")
-                    return df.tail(lookback), "capital", str(meta.get("note") or "")
+                    return df.tail(lookback), "capital_cfd", str(meta.get("note") or "")
     except Exception:  # noqa: BLE001 - live feed must never break tokens
         pass
 
@@ -174,11 +174,8 @@ def compute_token_series(
         }
 
     yahoo_symbol, proxy_note = resolve_symbol(display)
-    provider_tag = (
-        f"a{int(market_data.alpaca_configured())}"
-        f"h{int(market_data.htx_configured())}"
-    )
-    cache_key = f"forecast_tokens:v2:{provider_tag}:{yahoo_symbol}:{interval}:{lookback}"
+    provider_tag = market_data.feed_tag()
+    cache_key = f"forecast_tokens:v3:{provider_tag}:{yahoo_symbol}:{interval}:{lookback}"
     if not force:
         cached = disk_cache.get(cache_key)
         if isinstance(cached, dict) and cached.get("available") is True:

@@ -433,8 +433,9 @@ def _fetch_capital_chain(
     """
     Live Capital.com CFD bars (tick volume) — the same feed as Sweep and
     quotes. Sessions are cut on the instrument's home-exchange calendar day
-    (FX on the Romanian roll-over day). None when Capital has no epic or
-    the window holds fewer than two sessions, so the caller falls back.
+    (FX on the Romanian roll-over day). Keep Capital even when tick volume
+    is 0 or only one session is present so VP never jumps to Yahoo cash /
+    CME futures while Watchlist is on Capital mid.
     """
     try:
         from modules import capital_data
@@ -444,7 +445,7 @@ def _fetch_capital_chain(
     if pack is None:
         return None
     df, meta = pack
-    if df is None or df.empty or float(df["Volume"].sum()) <= 0:
+    if df is None or df.empty:
         return None
     if df.index.tz is None:
         df.index = df.index.tz_localize("UTC")
@@ -452,8 +453,6 @@ def _fetch_capital_chain(
     tz = FX_TZ if is_fx_pair(symbol) else _CAPITAL_SESSION_TZ.get(key, "America/New_York")
     df = df.copy()
     df.index = df.index.tz_convert(tz)
-    if df.index.tz_localize(None).normalize().nunique() < 2:
-        return None
     note = f"Capital.com CFD live → {meta.get('epic', key)} (tick volume, mid price)"
     return df, "capital_cfd", note
 
@@ -548,12 +547,10 @@ def compute_volume_profile(
     try:
         from modules import market_data as _md
 
-        provider_tag = (
-            f":a{int(_md.alpaca_configured())}h{int(_md.htx_configured())}"
-        )
+        provider_tag = f":{_md.feed_tag()}"
     except Exception:  # noqa: BLE001
         pass
-    cache_key = f"volume_profile:v6:{yahoo_symbol}:{bins}:{interval}{provider_tag}"
+    cache_key = f"volume_profile:v7:{yahoo_symbol}:{bins}:{interval}{provider_tag}"
     if not force:
         cached = disk_cache.get(cache_key)
         if isinstance(cached, dict):
@@ -565,14 +562,18 @@ def compute_volume_profile(
     chain = _fetch_forecast_chain(symbol, yahoo_symbol, interval)
     if chain is not None:
         chain_df, chain_source, chain_note = chain
-        try:
-            probe = chain_df.copy()
-            probe_sessions = (
-                probe.index.tz_localize(None).normalize().unique()
-            )
-            usable = len(probe) >= 100 and len(probe_sessions) >= 2
-        except Exception:  # noqa: BLE001
-            usable = False
+        # Capital / HTX prices must stay on that feed even with a short window.
+        if chain_source in ("capital_cfd", "htx"):
+            usable = True
+        else:
+            try:
+                probe = chain_df.copy()
+                probe_sessions = (
+                    probe.index.tz_localize(None).normalize().unique()
+                )
+                usable = len(probe) >= 100 and len(probe_sessions) >= 2
+            except Exception:  # noqa: BLE001
+                usable = False
         if usable:
             df = chain_df
             data_source = chain_source

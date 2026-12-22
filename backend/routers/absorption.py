@@ -19,7 +19,7 @@ def get_absorption(
     order-flow candles.
     """
     try:
-        return basis.apply(
+        return basis.present(
             ticker,
             absorption.get_absorption_signals(
                 ticker,

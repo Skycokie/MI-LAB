@@ -203,6 +203,17 @@ def htx_configured() -> bool:
     return True
 
 
+def feed_tag() -> str:
+    """Cache-key fragment so Capital / Alpaca / HTX config changes bust Yahoo payloads."""
+    try:
+        from modules import capital_data
+
+        cap = int(bool(capital_data.capital_configured()))
+    except Exception:  # noqa: BLE001
+        cap = 0
+    return f"a{int(alpaca_configured())}h{int(htx_configured())}c{cap}"
+
+
 def is_forex_symbol(display: str) -> bool:
     return display.upper().strip() in _FOREX_ALIASES or is_fx_pair(display)
 

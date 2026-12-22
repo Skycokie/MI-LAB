@@ -62,6 +62,13 @@ _PRICE_KEYS = frozenset(
         "ote_sweet",
         "pdh",
         "pdl",
+        # Sweep / Scanner plan (must move with the same offset as current_price)
+        "entry",
+        "stop",
+        "honest_stop",
+        "target",
+        "t1",
+        "t2",
     }
 )
 
@@ -357,6 +364,13 @@ def apply(display: str, payload: Any) -> Any:
     if isinstance(shifted, dict):
         shifted["basis_offset"] = off
     return shifted
+
+
+def present(display: str, payload: Any) -> Any:
+    """Stamp the Watchlist/Capital mark, then apply any stored XTB offset."""
+    from modules import quotes
+
+    return apply(display, quotes.stamp_display_price(display, payload))
 
 
 def apply_quote_row(row: dict[str, Any]) -> dict[str, Any]:

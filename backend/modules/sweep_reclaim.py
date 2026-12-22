@@ -726,7 +726,7 @@ def analyze(
     swing_len = max(2, min(int(swing_len), 8))
     sym = symbol.upper().strip()
 
-    cache_key = f"sweep:v2:{sym}:{interval}:{bars}:{swing_len}"
+    cache_key = f"sweep:v3:{market_data.feed_tag()}:{sym}:{interval}:{bars}:{swing_len}"
     if not force:
         cached = disk_cache.get(cache_key)
         if isinstance(cached, dict):

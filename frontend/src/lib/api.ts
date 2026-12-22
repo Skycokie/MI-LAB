@@ -453,6 +453,8 @@ export type ForecastAvailable = {
   tokenizer?: string;
   delayed: boolean;
   source: string;
+  /** Watchlist/Capital live mark, stamped on the response. */
+  current_price?: number;
   /** Epoch seconds when the backend ran this inference. */
   generated_at?: number;
   disclaimer: string;

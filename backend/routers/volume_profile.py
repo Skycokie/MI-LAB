@@ -14,7 +14,7 @@ def get_volume_profile(
 ):
     """Prior-session Volume Profile (POC / VAH / VAL) plus candles for charting."""
     try:
-        return basis.apply(
+        return basis.present(
             ticker,
             volume_profile.compute_volume_profile(
                 ticker, bins=bins, interval=interval, force=refresh

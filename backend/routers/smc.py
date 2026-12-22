@@ -36,7 +36,7 @@ def get_smc(
             swing_len=swing_len,
             force=refresh,
         )
-        return basis.apply(ticker, data)
+        return basis.present(ticker, data)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001

@@ -195,15 +195,13 @@ def forecast_conditioned(
         }
 
     yahoo_symbol, proxy_note = resolve_symbol(display)
-    provider_tag = (
-        f"a{int(market_data.alpaca_configured())}"
-        f"h{int(market_data.htx_configured())}"
-    )
+    provider_tag = market_data.feed_tag()
     # v2: bars come from the live ICT chain (Capital → Alpaca IEX → forecast
     # chain), same basis as the SMC chart and the token novelty chart.
     # v3: softened weighting (temp 2.5, cap 0.25, 50/50 baseline blend).
+    # v4: cache key includes Capital config so Yahoo payloads cannot linger.
     cache_key = (
-        f"forecast:ict:v3:{provider_tag}:{yahoo_symbol}:"
+        f"forecast:ict:v4:{provider_tag}:{yahoo_symbol}:"
         f"{interval}:{lookback}:{pred_len}:{n_traj}"
     )
     if not force:
@@ -363,6 +361,7 @@ def forecast_conditioned(
     label = {
         **kronos_forecast._SOURCE_LABEL,
         "capital": "Capital",
+        "capital_cfd": "Capital",
         "alpaca_iex": "Alpaca IEX",
         "alpaca_iex_rest": "Alpaca IEX (REST)",
     }.get(source, source)

@@ -17,7 +17,7 @@ def get_footprint(
     Estimated footprint candles with diagonal bid/ask imbalances.
     """
     try:
-        return basis.apply(
+        return basis.present(
             ticker,
             footprint.build_footprint(
                 ticker,

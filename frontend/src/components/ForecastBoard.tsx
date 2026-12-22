@@ -167,7 +167,14 @@ export default function ForecastBoard() {
           <Sparkles className="h-5 w-5 text-amber-400" />
           Kronos Forecast — {symbol}
         </h2>
-        <p className="text-xs text-zinc-500">{sourceCaption}</p>
+        <p className="text-xs text-zinc-500">
+          {sourceCaption}
+          {hasForecast && typeof data.current_price === "number" ? (
+            <span className="ml-2 font-mono text-zinc-300">
+              mark {data.current_price}
+            </span>
+          ) : null}
+        </p>
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <LiveSyncBadge

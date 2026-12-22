@@ -60,9 +60,9 @@ def post_signals(body: ScanBody):
         return {
             **result,
             "per_symbol": [
-                basis.apply(row["symbol"], row) for row in result.get("per_symbol", [])
+                basis.present(row["symbol"], row) for row in result.get("per_symbol", [])
             ],
-            "signals": [basis.apply(s["symbol"], s) for s in result.get("signals", [])],
+            "signals": [basis.present(s["symbol"], s) for s in result.get("signals", [])],
         }
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

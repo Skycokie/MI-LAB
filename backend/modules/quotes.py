@@ -69,9 +69,16 @@ def _session_info(display: str, source: str) -> tuple[str, bool]:
 _SOURCE_LABEL = {
     "htx": "HTX live",
     "capital": "Capital live",
+    "capital_cfd": "Capital live",
     "alpaca": "Alpaca live",
     "yahoo": "Yahoo delayed",
 }
+
+
+def normalize_quote_source(source: str | None) -> str:
+    if source == "capital":
+        return "capital_cfd"
+    return str(source or "")
 
 
 def _dp_for(display: str, price: float, change: float) -> tuple[int, int]:
@@ -157,7 +164,7 @@ def _live_quote(display: str, yahoo: str, note: str | None) -> dict[str, Any] | 
         if cq is not None:
             return _base_row(
                 display, yahoo, note, cq["price"], cq.get("prev_close"),
-                "capital", cq.get("as_of") or "",
+                "capital_cfd", cq.get("as_of") or "",
             )
     except Exception as exc:  # noqa: BLE001
         logger.warning("Capital quote failed for %s: %s", display, exc)
@@ -222,7 +229,7 @@ def _yahoo_quote(display: str, yahoo: str, note: str | None) -> dict[str, Any]:
 
 def _one_quote(display: str) -> dict[str, Any]:
     yahoo, note = resolve_symbol(display)
-    cache_key = f"quotes:v2:{display.upper().strip()}"
+    cache_key = f"quotes:v3:{display.upper().strip()}"
     cached = disk_cache.get(cache_key)
     if isinstance(cached, dict):
         return {**cached, "symbol": display.upper().strip(), "proxy_note": note}
@@ -235,6 +242,58 @@ def _one_quote(display: str) -> dict[str, Any]:
     row = _yahoo_quote(display, yahoo, note)
     disk_cache.set(cache_key, row, _YAHOO_TTL_SEC)
     return row
+
+
+def live_quote_row(display: str) -> dict[str, Any] | None:
+    """Same row as Watchlist (30s cache). None only if every provider fails."""
+    try:
+        return _one_quote(display)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("live quote failed for %s: %s", display, exc)
+        return None
+
+
+def stamp_display_price(display: str, payload: Any) -> Any:
+    """
+    Overwrite the displayed mark with the Watchlist quote (Capital 1m mid
+    for CFDs, HTX for crypto, Alpaca for US names). Analysis OHLC stays
+    on the chart interval. Never stamps a Yahoo quote over a live feed.
+    """
+    if not isinstance(payload, dict):
+        return payload
+    row = live_quote_row(display)
+    if not row or row.get("price") is None:
+        return payload
+    src = normalize_quote_source(row.get("source"))
+    if src == "yahoo":
+        return payload
+    px = float(row["price"])
+    out = dict(payload)
+    if "current_price" in out:
+        out["current_price"] = px
+    if "price" in out:
+        out["price"] = px
+    if "current_price" not in out and "price" not in out:
+        out["current_price"] = px
+    live = out.get("live")
+    if isinstance(live, dict) and "current_price" in live:
+        live = dict(live)
+        live["current_price"] = px
+        plan = live.get("plan")
+        if isinstance(plan, dict) and plan.get("entry") is not None:
+            try:
+                plan = dict(plan)
+                plan["distance_to_entry"] = round(abs(px - float(plan["entry"])), 6)
+                live["plan"] = plan
+            except (TypeError, ValueError):
+                pass
+        out["live"] = live
+    out["quote_source"] = src
+    out["quote_as_of"] = row.get("as_of")
+    analysis_src = str(out.get("data_source") or "")
+    if analysis_src in ("", "yahoo") and src:
+        out["data_source"] = src
+    return out
 
 
 def get_quotes(symbols: list[str]) -> dict[str, Any]:

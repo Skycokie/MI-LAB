@@ -131,7 +131,10 @@ def compute_smc(
     min_atr_mult = max(0.0, min(float(min_atr_mult), 1.5))
 
     yahoo_symbol, proxy_note = resolve_symbol(symbol)
-    cache_key = f"smc:v5:{yahoo_symbol}:{interval}:{bars}:{min_atr_mult:.2f}:{swing_len}"
+    cache_key = (
+        f"smc:v6:{market_data.feed_tag()}:{yahoo_symbol}:"
+        f"{interval}:{bars}:{min_atr_mult:.2f}:{swing_len}"
+    )
     if not force:
         cached = disk_cache.get(cache_key)
         if isinstance(cached, dict):
