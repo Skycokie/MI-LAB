@@ -275,7 +275,11 @@ def get_offset(display: str) -> float:
 
 
 def read_app_price(display: str) -> dict[str, Any]:
-    """Last raw (uncalibrated) 5m bar so the user can compare with XTB."""
+    """Last raw (uncalibrated) 5m bar so the user can compare with XTB.
+
+    Prefers Capital CFD mid via market_data.fetch_history; Yahoo only if
+    Capital has no epic / is down.
+    """
     display = display.upper().strip()
     yahoo, note = resolve_symbol(display)
     df, source = market_data.fetch_history(display, yahoo, "5m", 120)
@@ -288,6 +292,8 @@ def read_app_price(display: str) -> dict[str, Any]:
         bar_time = local.strftime("%Y-%m-%d %H:%M")
     except Exception:  # noqa: BLE001
         bar_time = str(ts)
+    close_col = "close" if "close" in df.columns else "Close"
+    close_px = float(last[close_col])
     return {
         "symbol": display,
         "yahoo_symbol": yahoo,
@@ -295,8 +301,7 @@ def read_app_price(display: str) -> dict[str, Any]:
         "source": source,
         "bar_time": bar_time,
         "bar_tz": "Europe/Bucharest",
-        # Yahoo floats are float32-ish; trim the noise (FX needs 5 decimals).
-        "app_price": round(float(last["close"]), 3 if float(last["close"]) >= 100 else 5),
+        "app_price": round(close_px, 3 if close_px >= 100 else 5),
         "current_offset": get_offset(display),
     }
 

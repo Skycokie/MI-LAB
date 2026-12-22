@@ -226,9 +226,13 @@ export default function BasisBoard() {
               </button>
             </div>
             <p className="text-[11px] text-zinc-600">
-              Datele Yahoo sunt întârziate ~15 min: compară cu lumânarea XTB de
-              la aceeași oră, nu cu prețul live, altfel offset-ul include
-              mișcarea pieței.
+              Compară cu lumânarea XTB de la aceeași oră (
+              {preview.bar_time.slice(-5)}), nu cu prețul live — altfel
+              offset-ul include mișcarea pieței. Sursa barei:{" "}
+              {preview.source === "capital_cfd"
+                ? "Capital CFD mid"
+                : preview.source}
+              .
             </p>
           </div>
         )}
@@ -263,7 +267,8 @@ export default function BasisBoard() {
               <tr>
                 <td colSpan={7} className="px-3 py-4 text-zinc-500">
                   Nicio calibrare salvată. Prețurile din app sunt cele brute
-                  (futures / spot Yahoo).
+                  (Capital CFD mid pe indici/FX/aur/petrol; HTX pe crypto;
+                  Yahoo doar ca fallback).
                 </td>
               </tr>
             )}

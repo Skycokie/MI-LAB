@@ -2,9 +2,10 @@
 OHLCV history shared by Kronos Forecast and Volume Profile.
 
 Routing (first success wins):
-  1. HTX   — crypto pairs (public klines, no key required)
-  2. Alpaca — plain US equity / ETF symbols when Alpaca keys are set
-  3. Yahoo  — always available fallback (delayed ~15m)
+  1. HTX     — crypto pairs (public klines, no key required)
+  2. Capital — CFD indices / FX / gold / oil when Capital keys + epic exist
+  3. Alpaca  — plain US equity / ETF symbols when Alpaca keys are set
+  4. Yahoo   — delayed fallback (~15m)
 
 Volume Profile uses this chain first and falls back to its own
 yfinance path (FX CME-future volume, non-US indices) when the chain
@@ -655,7 +656,8 @@ def fetch_history(
     lookback: int,
 ) -> tuple[pd.DataFrame, str]:
     """
-    Return (ohlcv_df, source) where source is 'htx' | 'alpaca' | 'yahoo'.
+    Return (ohlcv_df, source) where source is
+    'htx' | 'capital_cfd' | 'alpaca' | 'yahoo'.
 
     Raises ValueError only when every provider (including Yahoo) fails.
     """
@@ -668,7 +670,26 @@ def fetch_history(
         if df is not None and len(df) >= 32:
             return df, "htx"
 
-    # 2) US equity → Alpaca
+    # 2) Capital.com CFD mid bars (same feed as SMC / Sweep / quotes)
+    try:
+        from modules import capital_data
+
+        if (
+            capital_data.capital_configured()
+            and capital_data.capital_epic(display)
+        ):
+            pack = capital_data.fetch_capital_bars(display, interval)
+            if pack is not None:
+                raw, _meta = pack
+                cap = _normalize_ohlcv(raw)
+                if cap is not None and len(cap) >= 32:
+                    if lookback and len(cap) > lookback:
+                        cap = cap.tail(lookback)
+                    return cap, "capital_cfd"
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Capital history failed for %s: %s", display, exc)
+
+    # 3) US equity → Alpaca
     if (
         alpaca_configured()
         and display not in _FOREX_ALIASES
@@ -680,7 +701,7 @@ def fetch_history(
         if df is not None and len(df) >= 32:
             return df, "alpaca"
 
-    # 3) Yahoo fallback
+    # 4) Yahoo fallback
     df = _fetch_yahoo(yahoo_symbol, interval)
     if df is not None and not df.empty:
         return df, "yahoo"
