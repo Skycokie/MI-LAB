@@ -366,11 +366,14 @@ def apply(display: str, payload: Any) -> Any:
     return shifted
 
 
-def present(display: str, payload: Any) -> Any:
+def present(display: str, payload: Any, *, fetch_quotes: bool = True) -> Any:
     """Stamp the Watchlist/Capital mark, then apply any stored XTB offset."""
     from modules import quotes
 
-    return apply(display, quotes.stamp_display_price(display, payload))
+    return apply(
+        display,
+        quotes.stamp_display_price(display, payload, allow_fetch=fetch_quotes),
+    )
 
 
 def apply_quote_row(row: dict[str, Any]) -> dict[str, Any]:

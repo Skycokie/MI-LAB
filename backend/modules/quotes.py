@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
@@ -253,15 +254,72 @@ def live_quote_row(display: str) -> dict[str, Any] | None:
         return None
 
 
-def stamp_display_price(display: str, payload: Any) -> Any:
+def peek_quote_row(display: str) -> dict[str, Any] | None:
+    """Cached Watchlist quote only — never hits Capital / Yahoo."""
+    yahoo, note = resolve_symbol(display)
+    cache_key = f"quotes:v3:{display.upper().strip()}"
+    cached = disk_cache.get(cache_key)
+    if isinstance(cached, dict):
+        return {**cached, "symbol": display.upper().strip(), "proxy_note": note}
+    return None
+
+
+_WARM_LOCK = threading.Lock()
+_WARMING = False
+_WARM_AT = 0.0
+_WARM_MIN_SEC = 20.0
+
+
+def warm_quotes_async(symbols: list[str]) -> None:
+    """Fill the quote cache in a daemon thread so GET /scanner/entries stays fast."""
+    global _WARMING, _WARM_AT
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in symbols:
+        u = str(raw or "").strip().upper()
+        if not u or u in seen:
+            continue
+        seen.add(u)
+        cleaned.append(u)
+    if not cleaned:
+        return
+    now = time.time()
+    with _WARM_LOCK:
+        if _WARMING or (now - _WARM_AT) < _WARM_MIN_SEC:
+            return
+        _WARMING = True
+        _WARM_AT = now
+
+    def _bg() -> None:
+        global _WARMING
+        try:
+            for i in range(0, len(cleaned), 40):
+                chunk = cleaned[i : i + 40]
+                try:
+                    get_quotes(chunk)
+                except Exception:  # noqa: BLE001
+                    logger.warning("quote warm failed for %s symbols", len(chunk), exc_info=True)
+        finally:
+            with _WARM_LOCK:
+                _WARMING = False
+
+    threading.Thread(target=_bg, name="mil-quote-warm", daemon=True).start()
+
+
+def stamp_display_price(
+    display: str, payload: Any, *, allow_fetch: bool = True
+) -> Any:
     """
     Overwrite the displayed mark with the Watchlist quote (Capital 1m mid
     for CFDs, HTX for crypto, Alpaca for US names). Analysis OHLC stays
     on the chart interval. Never stamps a Yahoo quote over a live feed.
+
+    allow_fetch=False: use the 30s cache only. Scanner GET polls this so
+    Capital I/O cannot stall Scan now.
     """
     if not isinstance(payload, dict):
         return payload
-    row = live_quote_row(display)
+    row = live_quote_row(display) if allow_fetch else peek_quote_row(display)
     if not row or row.get("price") is None:
         return payload
     src = normalize_quote_source(row.get("source"))

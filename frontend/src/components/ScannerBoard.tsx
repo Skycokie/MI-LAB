@@ -174,7 +174,7 @@ function EntriesPanel() {
   }, []);
 
   async function scanNow() {
-    setLoading(true);
+    setError(null);
     try {
       await postJson("/api/scanner/entries/run", {});
       await load();

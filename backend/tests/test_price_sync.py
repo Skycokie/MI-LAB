@@ -116,13 +116,41 @@ class ScannerSnapshotSyncTests(unittest.TestCase):
             entry_scanner._snapshot["hits"] = [hit]
             entry_scanner._snapshot["hits_serious"] = [hit]
         try:
-            with patch.object(quotes, "get_quotes", return_value={"quotes": []}):
-                with patch.object(quotes, "live_quote_row", return_value=row):
-                    with patch.object(basis, "get_offset", return_value=0.0):
-                        snap = entry_scanner.get_snapshot()
+            with patch.object(quotes, "warm_quotes_async"):
+                with patch.object(quotes, "peek_quote_row", return_value=row):
+                    with patch.object(quotes, "live_quote_row") as live_mock:
+                        with patch.object(basis, "get_offset", return_value=0.0):
+                            snap = entry_scanner.get_snapshot()
+            live_mock.assert_not_called()
             self.assertEqual(snap["hits"][0]["price"], 49869.8)
             self.assertEqual(snap["hits"][0]["entry"], 49847.8)
             self.assertEqual(snap["hits_serious"][0]["price"], 49869.8)
+        finally:
+            with entry_scanner._lock:
+                entry_scanner._snapshot.clear()
+                entry_scanner._snapshot.update(prev)
+
+    def test_snapshot_keeps_scan_price_when_quote_cache_empty(self) -> None:
+        hit = {
+            "symbol": "US30",
+            "interval": "15m",
+            "price": 49875.3,
+            "entry": 49847.8,
+            "serious": True,
+            "data_source": "capital_cfd",
+        }
+        with entry_scanner._lock:
+            prev = dict(entry_scanner._snapshot)
+            entry_scanner._snapshot["hits"] = [hit]
+            entry_scanner._snapshot["hits_serious"] = [hit]
+        try:
+            with patch.object(quotes, "warm_quotes_async"):
+                with patch.object(quotes, "peek_quote_row", return_value=None):
+                    with patch.object(quotes, "live_quote_row") as live_mock:
+                        with patch.object(basis, "get_offset", return_value=0.0):
+                            snap = entry_scanner.get_snapshot()
+            live_mock.assert_not_called()
+            self.assertEqual(snap["hits"][0]["price"], 49875.3)
         finally:
             with entry_scanner._lock:
                 entry_scanner._snapshot.clear()
